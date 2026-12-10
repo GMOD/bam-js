@@ -346,7 +346,7 @@ describe('truncation', () => {
 test('rejects a source that is not a BAM', async () => {
   await expect(
     collect({ bamPath: 'test/data/1000genomes_hg00096_chr1.bam.bai' }),
-  ).rejects.toThrow(/not a BGZF stream|not a BAM file/)
+  ).rejects.toThrow(/not a BGZF stream|Not a BAM file/)
 })
 
 test('rejects an empty source', async () => {

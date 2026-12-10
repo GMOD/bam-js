@@ -8,14 +8,13 @@ import BAMFeature from './record.ts'
 import { packReference, referenceCovers } from './reference.ts'
 import { parseHeaderText } from './sam.ts'
 import {
-  BAM_MAGIC,
   MAX_CONCURRENT_CHUNK_READS,
   appendInRange,
+  bytesToFinishRecord,
   concatUint8Array,
   contentHash53,
-  decodeHeaderText,
   optimizeChunks,
-  parseRefSeqs,
+  parseBamHeader,
   readBlockSize,
   resolveFilehandle,
   throwIfAborted,
@@ -469,25 +468,13 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
    * the caller can retry with more data.
    */
   protected applyHeader(uncba: Uint8Array) {
-    const dataView = new DataView(
-      uncba.buffer,
-      uncba.byteOffset,
-      uncba.byteLength,
-    )
-    if (dataView.getInt32(0, true) !== BAM_MAGIC) {
-      throw new Error('Not a BAM file')
-    }
-    const headLen = dataView.getInt32(4, true)
-    const parsed = parseRefSeqs(uncba, headLen + 8, this.renameRefSeq)
-    let samHeader
+    const parsed = parseBamHeader(uncba, this.renameRefSeq)
     if (parsed) {
-      const headerText = decodeHeaderText(uncba, headLen)
-      this.header = headerText
+      this.header = parsed.headerText
       this.chrToIndex = parsed.chrToIndex
       this.indexToChr = parsed.indexToChr
-      samHeader = parseHeaderText(headerText)
     }
-    return samHeader
+    return parsed && parseHeaderText(parsed.headerText)
   }
 
   /**
@@ -1011,16 +998,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     for (const segment of segments) {
       let blockStart = 0
       if (carry) {
-        const sizeBytes = concatUint8Array([
-          carry.subarray(0, 4),
-          segment.subarray(0, Math.max(0, 4 - carry.length)),
-        ])
-        const need =
-          sizeBytes.length < 4
-            ? Number.POSITIVE_INFINITY
-            : 4 +
-              readBlockSize(new DataView(sizeBytes.buffer), 0) -
-              carry.length
+        const need = bytesToFinishRecord(carry, segment)
         if (need > segment.length) {
           carry = concatUint8Array([carry, segment])
           base += segment.length

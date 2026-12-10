@@ -367,9 +367,23 @@ export function clampChunkEnds(
   }
 }
 
+/**
+ * How many bytes of `next` finish the record whose first bytes are `carry`, or
+ * Infinity while the two together still stop short of its block_size.
+ */
+export function bytesToFinishRecord(carry: Uint8Array, next: Uint8Array) {
+  const sizeBytes = concatUint8Array([
+    carry.subarray(0, 4),
+    next.subarray(0, Math.max(0, 4 - carry.length)),
+  ])
+  return sizeBytes.length < 4
+    ? Number.POSITIVE_INFINITY
+    : 4 + readBlockSize(new DataView(sizeBytes.buffer), 0) - carry.length
+}
+
 // SAMv1 §4.2 counts NUL padding in l_text, and htslib reads the text as a C
 // string, so the header ends at the first NUL.
-export function decodeHeaderText(bytes: Uint8Array, lText: number) {
+function decodeHeaderText(bytes: Uint8Array, lText: number) {
   const text = bytes.subarray(8, 8 + lText)
   const nul = text.indexOf(0)
   return new TextDecoder('utf8').decode(
@@ -419,6 +433,30 @@ export function parseRefSeqs(
   }
   // end is the offset just past the header, i.e. where alignment records start
   return { chrToIndex, indexToChr, end: p }
+}
+
+/**
+ * The header at the start of a decompressed BAM stream, and `end`, the offset
+ * where its records begin. Undefined while `bytes` stops partway through the
+ * ref-seq table, so the caller can retry with more of the stream.
+ */
+export function parseBamHeader(
+  bytes: Uint8Array,
+  renameRefSeq: (s: string) => string,
+) {
+  const dataView = new DataView(
+    bytes.buffer,
+    bytes.byteOffset,
+    bytes.byteLength,
+  )
+  if (bytes.length < 8 || dataView.getInt32(0, true) !== BAM_MAGIC) {
+    throw new Error('Not a BAM file')
+  }
+  const lText = dataView.getInt32(4, true)
+  const refs = parseRefSeqs(bytes, 8 + lText, renameRefSeq)
+  return refs
+    ? { ...refs, headerText: decodeHeaderText(bytes, lText) }
+    : undefined
 }
 
 // SYNC: ~/src/gmod/tabix-js/src/util.ts minVirtualOffset — but NOT the 0:0

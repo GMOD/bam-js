@@ -8,10 +8,9 @@ import {
 import BAMFeature from './record.ts'
 import { parseHeaderText } from './sam.ts'
 import {
-  BAM_MAGIC,
+  bytesToFinishRecord,
   concatUint8Array,
-  decodeHeaderText,
-  parseRefSeqs,
+  parseBamHeader,
   readBlockSize,
   resolveFilehandle,
   throwIfAborted,
@@ -307,48 +306,26 @@ export async function* streamBamRecords<T extends BamRecordLike = BAMFeature>({
         bytes = recordCarry
           ? concatUint8Array([recordCarry, decompressed])
           : decompressed
-        const dataView = new DataView(
-          bytes.buffer,
-          bytes.byteOffset,
-          bytes.byteLength,
-        )
-        if (bytes.length < 8 || dataView.getInt32(0, true) !== BAM_MAGIC) {
-          throw new Error('not a BAM file: bad magic')
-        }
-        const lText = dataView.getInt32(4, true)
-        const refs = parseRefSeqs(bytes, 8 + lText, renameRefSeqs)
-        if (!refs) {
+        const header = parseBamHeader(bytes, renameRefSeqs)
+        if (!header) {
           // a header with enough contigs to span a window: keep the whole thing
           // and try again with more of it
           recordCarry = bytes
           continue
         }
-        const headerText = decodeHeaderText(bytes, lText)
         onHeader?.({
-          headerText,
-          samHeader: parseHeaderText(headerText),
-          chrToIndex: refs.chrToIndex,
-          indexToChr: refs.indexToChr,
+          headerText: header.headerText,
+          samHeader: parseHeaderText(header.headerText),
+          chrToIndex: header.chrToIndex,
+          indexToChr: header.indexToChr,
         })
         sawHeader = true
-        start = refs.end
+        start = header.end
       } else if (recordCarry) {
         // Finish the one record the last window cut off in a buffer of its
         // own, and parse the rest of this window in place, rather than copying
         // the whole window to put the carry in front of it.
-        const sizeBytes = concatUint8Array([
-          recordCarry.subarray(0, 4),
-          decompressed.subarray(0, Math.max(0, 4 - recordCarry.length)),
-        ])
-        const need =
-          sizeBytes.length < 4
-            ? Number.POSITIVE_INFINITY
-            : 4 +
-              readBlockSize(
-                new DataView(sizeBytes.buffer, sizeBytes.byteOffset, 4),
-                0,
-              ) -
-              recordCarry.length
+        const need = bytesToFinishRecord(recordCarry, decompressed)
         if (need > decompressed.length) {
           recordCarry = concatUint8Array([recordCarry, decompressed])
           continue
