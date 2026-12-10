@@ -2,16 +2,7 @@ import { expect, test } from 'vitest'
 
 import { BamFile } from '../src/index.ts'
 
-class HalfAbortController {
-  signal: { aborted: boolean }
-  constructor() {
-    this.signal = { aborted: false }
-  }
-
-  abort() {
-    this.signal.aborted = true
-  }
-}
+const thousandGenomes = 'test/data/1000genomes_hg00096_chr1.bam'
 
 test('loads volvox-sorted.bam with csi index', async () => {
   const ti = new BamFile({
@@ -24,37 +15,26 @@ test('loads volvox-sorted.bam with csi index', async () => {
   expect(ti.indexToChr?.[0]).toEqual({ refName: 'ctgA', length: 50001 })
 })
 
-test('deep check 1000 genomes', async () => {
-  const ti = new BamFile({
-    bamPath: 'test/data/1000genomes_hg00096_chr1.bam',
-    csiPath: 'test/data/1000genomes_hg00096_chr1.bam.csi',
-  })
-  await ti.getHeader()
-  const records = await ti.getRecordsForRange('1', 0, 1000)
-  expect(records).toMatchSnapshot()
+test('bai and csi both find the one read in 1000genomes_hg00096_chr1.bam', async () => {
+  for (const index of [{}, { csiPath: `${thousandGenomes}.csi` }]) {
+    const ti = new BamFile({ bamPath: thousandGenomes, ...index })
+    expect(await ti.getRecordsForRange('1', 0, 1000)).toEqual([])
+    const records = await ti.getRecordsForRange('1', 9000, 11000)
+    expect(records.map(r => [r.name, r.start, r.CIGAR])).toEqual([
+      ['H7AGFADXX131213:2:1115:11588:98860', 9999, '183S67M'],
+    ])
+  }
 })
-test('deep check 1000 genomes csi', async () => {
-  const ti = new BamFile({
-    bamPath: 'test/data/1000genomes_hg00096_chr1.bam',
-    csiPath: 'test/data/1000genomes_hg00096_chr1.bam.csi',
-  })
-  await ti.getHeader()
-  const records = await ti.getRecordsForRange('1', 0, 1000)
-  expect(records).toMatchSnapshot()
-})
+
 test('start to deep check 1000 genomes but abort instead', async () => {
-  const aborter = new HalfAbortController()
+  const aborter = new AbortController()
   const ti = new BamFile({
-    bamPath: 'test/data/1000genomes_hg00096_chr1.bam',
-    csiPath: 'test/data/1000genomes_hg00096_chr1.bam.csi',
+    bamPath: thousandGenomes,
+    csiPath: `${thousandGenomes}.csi`,
   })
   const recordsP = ti
-    .getHeader({ signal: aborter.signal as AbortSignal })
-    .then(() =>
-      ti.getRecordsForRange('1', 0, 1000, {
-        signal: aborter.signal as AbortSignal,
-      }),
-    )
+    .getHeader({ signal: aborter.signal })
+    .then(() => ti.getRecordsForRange('1', 0, 1000, { signal: aborter.signal }))
   aborter.abort()
   await expect(recordsP).rejects.toThrow(/aborted/)
 })
