@@ -39,8 +39,14 @@ interface Call {
   headers: Record<string, string>
 }
 
-function urlOf(input: Parameters<Fetcher>[0]) {
-  return typeof input === 'string' ? input : input.url
+type FetchInput = Parameters<typeof fetch>[0]
+
+function urlOf(input: FetchInput) {
+  return typeof input === 'string'
+    ? input
+    : input instanceof URL
+      ? input.href
+      : input.url
 }
 
 /**
@@ -65,11 +71,7 @@ function mockFetch({
       ? new Response(error.body, { status: error.status })
       : Response.json({ htsget: { urls } })
 
-  const record = (
-    into: Call[],
-    input: Parameters<Fetcher>[0],
-    init?: RequestInit,
-  ) => {
+  const record = (into: Call[], input: FetchInput, init?: RequestInit) => {
     const url = urlOf(input)
     const call = {
       url,
@@ -88,10 +90,7 @@ function mockFetch({
   }
 
   const realFetch = globalThis.fetch
-  globalThis.fetch = (async (
-    input: Parameters<Fetcher>[0],
-    init?: RequestInit,
-  ) => {
+  globalThis.fetch = async (input: FetchInput, init?: RequestInit) => {
     const url = urlOf(input)
     // the wasm bgzf module loads itself through fetch(<data url>), so anything
     // this mock does not own has to reach the real one
@@ -105,7 +104,7 @@ function mockFetch({
     return new Response(fs.readFileSync('test/htsget/data.bam'), {
       status: 206,
     })
-  }) as typeof fetch
+  }
 
   afterEach(() => {
     globalThis.fetch = realFetch
@@ -132,14 +131,11 @@ function mockFetch({
  */
 function stubBlocks(bodies: Record<string, BodyInit>) {
   const realFetch = globalThis.fetch
-  globalThis.fetch = (async (
-    input: Parameters<Fetcher>[0],
-    init?: RequestInit,
-  ) => {
+  globalThis.fetch = async (input: FetchInput, init?: RequestInit) => {
     const url = urlOf(input)
     const body = bodies[url]
     return body === undefined ? realFetch(input, init) : new Response(body)
-  }) as typeof fetch
+  }
   afterEach(() => {
     globalThis.fetch = realFetch
   })
@@ -427,9 +423,7 @@ test('a refName with url-significant characters is encoded', async () => {
   // the header gate runs first and would return [] for a name it doesn't carry;
   // it memoizes, so naming the contig after it is what gets a ticket requested
   await bam.getHeader()
-  ;(bam as unknown as { chrToIndex: Record<string, number> }).chrToIndex = {
-    'HG002#1#chr1': 0,
-  }
+  bam.chrToIndex = { 'HG002#1#chr1': 0 }
 
   await bam.getRecordsForRange('HG002#1#chr1', 100, 200)
 

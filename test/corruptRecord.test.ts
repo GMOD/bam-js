@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 
 import { unzip } from '@gmod/bgzf-filehandle'
+import { BlobFile } from 'generic-filehandle2'
 import { expect, test } from 'vitest'
 
 import Chunk from '../src/chunk.ts'
@@ -36,13 +37,7 @@ test.for([-4, 8])(
   'a block_size of %i fails a stream instead of hanging it',
   async blockSize => {
     const { bytes } = await withFirstBlockSize(blockSize)
-    const compressed = bgzf(bytes)
-    const bamFilehandle = {
-      read: async (length: number, position: number) =>
-        compressed.subarray(position, position + length),
-    } as unknown as NonNullable<
-      Parameters<typeof streamBamRecords>[0]['bamFilehandle']
-    >
+    const bamFilehandle = new BlobFile(new Blob([bgzf(bytes)]))
     await expect(
       Array.fromAsync(streamBamRecords({ bamFilehandle })),
     ).rejects.toThrow(`block_size ${blockSize}`)
@@ -62,13 +57,7 @@ test('the header text ends at its first NUL', async () => {
   padded.set(bytes.subarray(0, 8 + lText))
   padded.set(bytes.subarray(8 + lText), 8 + lText + 16)
   new DataView(padded.buffer).setInt32(4, lText + 16, true)
-  const compressed = bgzf(padded)
-  const bamFilehandle = {
-    read: async (length: number, position: number) =>
-      compressed.subarray(position, position + length),
-  } as unknown as NonNullable<
-    Parameters<typeof streamBamRecords>[0]['bamFilehandle']
-  >
+  const bamFilehandle = new BlobFile(new Blob([bgzf(padded)]))
 
   const unpadded = new BamFile({ bamPath: 'test/data/tiny.bam' })
   const expected = await unpadded.getHeader()

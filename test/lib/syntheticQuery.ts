@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 
 import Chunk from '../../src/chunk.ts'
+import BamRecord from '../../src/record.ts'
 
 import type { BamFile } from '../../src/index.ts'
 
@@ -17,6 +18,17 @@ export const QUERY_END = 1000
  * 13 chunks for a 1kb window and the stop reads 6 — but building one is a
  * ~100MB fixture, so the chunk list and records are supplied directly.
  */
+/** a record with no CIGAR, name, SEQ or tags, so it covers just `start` */
+function placedRecord(refId: number, start: number) {
+  const bytes = new Uint8Array(37)
+  const dataView = new DataView(bytes.buffer)
+  dataView.setInt32(0, 33, true)
+  dataView.setInt32(4, refId, true)
+  dataView.setInt32(8, start, true)
+  dataView.setInt32(12, 1, true)
+  return new BamRecord(bytes, 0, 36, start, dataView)
+}
+
 export async function syntheticQuery(bam: BamFile, head: number, tail: number) {
   await bam.getHeader()
   const chrId = bam.chrToIndex!.ctgA!
@@ -32,24 +44,15 @@ export async function syntheticQuery(bam: BamFile, head: number, tail: number) {
     )
   }
   vi.spyOn(bam.index!, 'blocksForRange').mockResolvedValue(chunks)
-  return vi
-    .spyOn(
-      bam as unknown as {
-        _readChunkFeatures: (chunk: Chunk) => Promise<unknown>
-      },
-      '_readChunkFeatures',
-    )
-    .mockImplementation(async (chunk: Chunk) => {
-      const i = chunk.bin
-      const base = i < head ? i * 100 : QUERY_END + (i - head + 1) * 100
-      await Promise.resolve()
-      return {
-        features: Array.from({ length: 3 }, (_, k) => ({
-          ref_id: chrId,
-          start: base + k,
-          end: base + k + 1,
-        })),
-        bytes: 100,
-      }
-    })
+  return vi.spyOn(bam, '_readChunkFeatures').mockImplementation(async chunk => {
+    const i = chunk.bin
+    const base = i < head ? i * 100 : QUERY_END + (i - head + 1) * 100
+    await Promise.resolve()
+    return {
+      features: Array.from({ length: 3 }, (_, k) =>
+        placedRecord(chrId, base + k),
+      ),
+      bytes: 100,
+    }
+  })
 }

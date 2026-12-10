@@ -12,6 +12,7 @@ import path from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 
 import { POOL_MIN_DECOMPRESSED_BYTES, unzip } from '@gmod/bgzf-filehandle'
+import { BlobFile } from 'generic-filehandle2'
 import { describe, expect, test } from 'vitest'
 
 import { BamFile, streamBamRecords } from '../src/index.ts'
@@ -257,23 +258,19 @@ test('inflates through a worker pool when given one', async () => {
 describe('readAhead', () => {
   /** a filehandle that records how many reads were outstanding at once */
   function countingFilehandle(path: string) {
-    const buf = readFileSync(path)
     const state = { inFlight: 0, maxInFlight: 0, reads: 0 }
-    const fh = {
-      read: async (length: number, position: number) => {
+    class CountingFile extends BlobFile {
+      override async read(length: number, position: number) {
         state.reads++
         state.inFlight++
         state.maxInFlight = Math.max(state.maxInFlight, state.inFlight)
         // a turn of the event loop, so overlapping reads can be seen to overlap
         await new Promise(r => setTimeout(r, 1))
         state.inFlight--
-        return buf.subarray(position, position + length)
-      },
-      readFile: async () => buf,
-      stat: async () => ({ size: buf.length }),
-    } as unknown as NonNullable<
-      Parameters<typeof streamBamRecords>[0]['bamFilehandle']
-    >
+        return super.read(length, position)
+      }
+    }
+    const fh = new CountingFile(new Blob([readFileSync(path)]))
     return { fh, state }
   }
 
@@ -324,23 +321,13 @@ describe('readAhead', () => {
   })
 })
 
-/** the smallest filehandle streamBamRecords needs, over a fixed buffer */
-function bufferFilehandle(buf: Uint8Array) {
-  return {
-    read: async (length: number, position: number) =>
-      buf.subarray(position, position + length),
-    readFile: async () => buf,
-    stat: async () => ({ size: buf.length }),
-  } as unknown as NonNullable<
-    Parameters<typeof streamBamRecords>[0]['bamFilehandle']
-  >
-}
-
 describe('truncation', () => {
   test('a partial BGZF block at the end is an error', async () => {
     const whole = readFileSync(namesorted)
     await expect(
-      collect({ bamFilehandle: bufferFilehandle(whole.subarray(0, 8000)) }),
+      collect({
+        bamFilehandle: new BlobFile(new Blob([whole.subarray(0, 8000)])),
+      }),
     ).rejects.toThrow(/not a complete BGZF block/)
   })
 
@@ -349,7 +336,9 @@ describe('truncation', () => {
     // table for the fixture's contig
     const whole = readFileSync(namesorted)
     await expect(
-      collect({ bamFilehandle: bufferFilehandle(whole.subarray(0, 30)) }),
+      collect({
+        bamFilehandle: new BlobFile(new Blob([whole.subarray(0, 30)])),
+      }),
     ).rejects.toThrow(/not a BGZF stream|Insufficient data/)
   })
 })

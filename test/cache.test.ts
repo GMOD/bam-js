@@ -780,9 +780,9 @@ test('a signal without throwIfAborted still cancels', async () => {
   const bam = new BamFile({ bamPath: 'test/data/volvox-sorted.bam' })
   await bam.getHeader()
 
-  // Consumers pass duck-typed signals — test/csi.test.ts casts a bare
-  // `{ aborted }` through `as AbortSignal` — and so does any browser older than
-  // Safari 15.4, where throwIfAborted and reason do not exist. Calling the
+  // Consumers pass duck-typed signals, a bare `{ aborted }` cast to
+  // AbortSignal, and so does any browser older than Safari 15.4, where
+  // throwIfAborted and reason do not exist. Calling the
   // missing method would be a TypeError rather than the cancellation asked for.
   const signal = { aborted: true } as AbortSignal
 
@@ -795,7 +795,7 @@ test('a signal without throwIfAborted still cancels', async () => {
   // perfectly well, so a message check here passes on the very bug it is meant
   // to catch.
   expect(e).toBeInstanceOf(DOMException)
-  expect((e as DOMException).name).toBe('AbortError')
+  expect(e).toHaveProperty('name', 'AbortError')
 })
 
 // The case the test above does not cover, and the one that was broken: a

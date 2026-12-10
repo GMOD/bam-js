@@ -7,6 +7,7 @@ import Chunk from '../src/chunk.ts'
 import { BAI, BamFile, BamRecord } from '../src/index.ts'
 import { maxOffset } from '../src/indexFile.ts'
 import { MAX_CONCURRENT_CHUNK_READS } from '../src/util.ts'
+import { numbers } from './lib/numbers.ts'
 import { QUERY_END, syntheticQuery } from './lib/syntheticQuery.ts'
 
 test('loads BAI volvox-sorted.bam.bai', async () => {
@@ -77,7 +78,7 @@ test('gets out of bounds from volvox-sorted.bam', async () => {
 test('gets large chunk from volvox-sorted.bam', async () => {
   const ti = new BamFile({ bamPath: 'test/data/volvox-sorted.bam' })
   await ti.getHeader()
-  const promises = [] as Promise<BamRecord[]>[]
+  const promises: Promise<BamRecord[]>[] = []
   const win = 1000
   for (let i = 0; i < 50000; i += win) {
     const records = ti.getRecordsForRange('ctgA', i, i + win)
@@ -161,13 +162,11 @@ test('BamFile with B tags', async () => {
 
   const features = await b.getRecordsForRange('chr1', 980654, 981663)
   // ZC:B:i,364,359,1,0    ZD:B:f,0.01,0.02,0.03   ZE:B:c,0,1,2,3  ZK:B:s,45,46,47
-  const ret = features[1]!.tags.ZD as number[]
-  // @ts-expect-error
-  expect([...features[1].tags.ZC]).toEqual([364, 359, 1, 0])
-  // @ts-expect-error
-  expect([...features[1].tags.ZE]).toEqual([0, 1, 2, 3])
-  // @ts-expect-error
-  expect([...features[1].tags.ZK]).toEqual([45, 46, 47])
+  const tags = features[1]!.tags
+  const ret = numbers(tags.ZD)
+  expect(numbers(tags.ZC)).toEqual([364, 359, 1, 0])
+  expect(numbers(tags.ZE)).toEqual([0, 1, 2, 3])
+  expect(numbers(tags.ZK)).toEqual([45, 46, 47])
   expect(ret[0]).toBeCloseTo(0.01)
   expect(ret[1]).toBeCloseTo(0.02)
   expect(ret[2]).toBeCloseTo(0.03)
@@ -929,10 +928,7 @@ test('the stop fires past the first batch when a query is deeper than it', async
 test('a repeat query over the same region reuses the decompressed chunk', async () => {
   const ti = new BamFile({ bamPath: 'test/data/volvox-sorted.bam' })
   await ti.getHeader()
-  const readSpy = vi.spyOn(
-    ti as unknown as { _readChunkFeatures: () => Promise<BamRecord[]> },
-    '_readChunkFeatures',
-  )
+  const readSpy = vi.spyOn(ti, '_readChunkFeatures')
 
   const all = await ti.getRecordsForRange('ctgA', 0, 1000)
   const reads = readSpy.mock.calls.length

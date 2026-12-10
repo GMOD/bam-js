@@ -123,7 +123,7 @@ export default class BAI extends IndexFile<BaiParsed> {
     let curr = 8
     let firstDataLine: VirtualOffset | undefined
 
-    const offsets = [] as number[]
+    const offsets: number[] = []
     for (let i = 0; i < refCount; i++) {
       offsets.push(curr)
       const binCount = dataView.getInt32(curr, true)

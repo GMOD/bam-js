@@ -879,7 +879,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       while (next < mateChunks.length) {
         const ci = next++
         const features = await this._cachedChunkFeatures(mateChunks[ci]!, opts)
-        const mateRecs = [] as T[]
+        const mateRecs: T[] = []
         for (let i = 0, l = features.length; i < l; i++) {
           const feature = features[i]!
           // fileOffset first: it is a number already on the record, where
@@ -970,7 +970,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     chunk: Chunk,
   ) {
     const segments = data instanceof Uint8Array ? [data] : data
-    const sink = [] as T[]
+    const sink: T[] = []
     const minData = chunk.minv.dataPosition
     const hasDpositions = dpositions.length > 0
     const hasCpositions = cpositions.length > 0

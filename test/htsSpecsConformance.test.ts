@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
 
 import { streamBamRecords } from '../src/index.ts'
+import { numbers } from './lib/numbers.ts'
 import { qualString, samtoolsAvailable } from './lib/samtools.ts'
 
 import type BAMFeature from '../src/record.ts'
@@ -81,11 +82,11 @@ function expectedTag(type: string, value: string): unknown {
 // an unaligned B array decodes to a plain array, so the subtype comes from the
 // text rather than from the array's class
 function decodedTag(type: string, text: string, value: unknown): unknown {
-  if (type === 'f') {
-    return float(value as number)
+  if (type === 'f' && typeof value === 'number') {
+    return float(value)
   }
   if (type === 'B') {
-    const values = Array.from(value as ArrayLike<number>)
+    const values = numbers(value)
     return text.startsWith('f,') ? values.map(float) : values
   }
   return value

@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 
 import BamRecord from '../src/record.ts'
+import { numbers } from './lib/numbers.ts'
 
 // Build a minimal BAM alignment record (SAMv1.pdf §4.2) carrying a single 'B'
 // (array) tag, with no read bases. Layout from the record start:
@@ -52,8 +53,8 @@ test('B tag int32 array via tags and getTag', () => {
     }
     return p
   })
-  expect([...(rec.tags.Bi as Int32Array | number[])]).toEqual(values)
-  expect([...(rec.getTag('Bi') as Int32Array | number[])]).toEqual(values)
+  expect(numbers(rec.tags.Bi)).toEqual(values)
+  expect(numbers(rec.getTag('Bi'))).toEqual(values)
 })
 
 test('B tag float32 array', () => {
@@ -67,7 +68,7 @@ test('B tag float32 array', () => {
     }
     return p
   })
-  expect([...(rec.tags.Bf as Float32Array | number[])]).toEqual(values)
+  expect(numbers(rec.tags.Bf)).toEqual(values)
 })
 
 test('B tag uint8 array', () => {
@@ -81,7 +82,7 @@ test('B tag uint8 array', () => {
     }
     return p
   })
-  expect([...(rec.tags.Bc as Uint8Array)]).toEqual(values)
+  expect(numbers(rec.tags.Bc)).toEqual(values)
 })
 
 test('qual is returned for unmapped reads that carry bases', () => {
@@ -229,7 +230,7 @@ function makeRecordWithZTags(tags: [string, string][]) {
 // getTagAlt resolves an alias pair in one pass; it must be indistinguishable
 // from the `getTag(a) ?? getTag(b)` it replaces, including for the orderings a
 // single walk could plausibly get wrong.
-test.for([
+test.for<[string, [string, string][], string | undefined]>([
   ['primary only', [['MM', 'C+m,1;']], 'C+m,1;'],
   ['alternate only', [['Mm', 'C+m,2;']], 'C+m,2;'],
   [
@@ -259,20 +260,17 @@ test.for([
     'first',
   ],
   ['empty tag block', [], undefined],
-] as [string, [string, string][], string | undefined][])(
-  'getTagAlt matches getTag(a) ?? getTag(b): %s',
-  ([, tags, expected]) => {
-    const rec = makeRecordWithZTags(tags)
-    expect(rec.getTagAlt('MM', 'Mm')).toBe(expected)
-    // the form it replaces, on a record whose tag cache is still cold
-    const fresh = makeRecordWithZTags(tags)
-    expect(fresh.getTag('MM') ?? fresh.getTag('Mm')).toBe(expected)
-    // and the same answer once `tags` has been built and the cache is used
-    const cached = makeRecordWithZTags(tags)
-    expect(Object.keys(cached.tags).length).toBe(tags.length)
-    expect(cached.getTagAlt('MM', 'Mm')).toBe(expected)
-  },
-)
+])('getTagAlt matches getTag(a) ?? getTag(b): %s', ([, tags, expected]) => {
+  const rec = makeRecordWithZTags(tags)
+  expect(rec.getTagAlt('MM', 'Mm')).toBe(expected)
+  // the form it replaces, on a record whose tag cache is still cold
+  const fresh = makeRecordWithZTags(tags)
+  expect(fresh.getTag('MM') ?? fresh.getTag('Mm')).toBe(expected)
+  // and the same answer once `tags` has been built and the cache is used
+  const cached = makeRecordWithZTags(tags)
+  expect(Object.keys(cached.tags).length).toBe(tags.length)
+  expect(cached.getTagAlt('MM', 'Mm')).toBe(expected)
+})
 
 // Build a record carrying `NM:i:42` followed by a 'B' tag whose subtype is
 // outside the spec's cCsSiIf, with a 4-byte-per-element payload.
