@@ -1,3 +1,23 @@
+## [10.3.1](https://github.com/GMOD/bam-js/compare/v10.3.0...v10.3.1) (2026-12-10)
+
+### Chores
+
+- Delete unreferenced profiling scripts and orphaned fixtures ([93893e4](https://github.com/GMOD/bam-js/commit/93893e4bc3a5a8536f86632fee235c08c270ee1b))
+
+### Other Changes
+
+- Delete CLAUDE.md files whose content the tree already shows ([0a0416c](https://github.com/GMOD/bam-js/commit/0a0416c1f026158d4865844ec43fc36759e4018c))
+
+### Refactoring
+
+- Drop the typecasts in tests and the array-literal casts in src ([0742ee0](https://github.com/GMOD/bam-js/commit/0742ee0b5d391f56d26a35437c9d6368b0f6ddcf))
+- Share the BAM header parse and the record carry between BamFile and streamBamRecords ([4883155](https://github.com/GMOD/bam-js/commit/4883155376f17bb9d5e3da0179d4c6649cf36174))
+- Give bytesToFinishRecord's DataView its own offset ([d8952b4](https://github.com/GMOD/bam-js/commit/d8952b4759446a8ac6a364be17800e3ee25cdc75))
+
+### Tests
+
+- Check BAI and CSI find 1000genomes_hg00096_chr1.bam's one read ([3d28858](https://github.com/GMOD/bam-js/commit/3d288582685bb1dd024f4659290c83ab8fc04607))
+
 ## [10.3.0](https://github.com/GMOD/bam-js/compare/v10.2.0...v10.3.0) (2026-11-15)
 
 ### Chores
