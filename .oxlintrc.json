@@ -81,7 +81,6 @@
     "coverage",
     "benchmarks",
     "scripts",
-    "profile-bam.js",
     ".claude"
   ]
 }
