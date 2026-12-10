@@ -378,7 +378,12 @@ export function bytesToFinishRecord(carry: Uint8Array, next: Uint8Array) {
   ])
   return sizeBytes.length < 4
     ? Number.POSITIVE_INFINITY
-    : 4 + readBlockSize(new DataView(sizeBytes.buffer), 0) - carry.length
+    : 4 +
+        readBlockSize(
+          new DataView(sizeBytes.buffer, sizeBytes.byteOffset, 4),
+          0,
+        ) -
+        carry.length
 }
 
 // SAMv1 §4.2 counts NUL padding in l_text, and htslib reads the text as a C
