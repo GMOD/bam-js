@@ -13,9 +13,12 @@ has a quick start.
 ## `BamFile`
 
 ```typescript
+import { RemoteFileWithRangeCache } from '@gmod/range-cache-filehandle'
+
+const url = 'https://example.com/file.bam'
 const bam = new BamFile({
-  bamUrl: 'https://example.com/file.bam',
-  baiUrl: 'https://example.com/file.bam.bai',
+  bamFilehandle: new RemoteFileWithRangeCache(url),
+  baiFilehandle: new RemoteFileWithRangeCache(`${url}.bai`),
 })
 ```
 
@@ -34,7 +37,11 @@ const bam = new BamFile({
 | `renameRefSeqs`                      |                          | `(refName) => string`, applied to the header's reference names                                     |
 | `recordClass`                        | `BamRecord`              | a `BamRecord` subclass to return from queries; see [recordClass](#recordclass)                     |
 
-A `path` reads local disk, so it works only in node.
+A `path` reads local disk, so it works only in node. For a remote file, we
+recommend filehandles from
+[`@gmod/range-cache-filehandle`](https://github.com/GMOD/range-cache-filehandle),
+which merges nearby reads into one request and caches the bytes. A `url` option
+opens a plain `RemoteFile`, which sends each read as a separate request.
 
 ### Methods
 

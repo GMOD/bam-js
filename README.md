@@ -6,17 +6,19 @@
 Read BAM files and their BAI or CSI indexes in node or the browser.
 
 ```bash
-npm install @gmod/bam
+npm install @gmod/bam @gmod/range-cache-filehandle
 ```
 
 ## Quick start
 
 ```typescript
 import { BamFile } from '@gmod/bam'
+import { RemoteFileWithRangeCache } from '@gmod/range-cache-filehandle'
 
+const url = 'https://example.com/file.bam'
 const bam = new BamFile({
-  bamUrl: 'https://example.com/file.bam',
-  baiUrl: 'https://example.com/file.bam.bai',
+  bamFilehandle: new RemoteFileWithRangeCache(url),
+  baiFilehandle: new RemoteFileWithRangeCache(`${url}.bai`),
 })
 
 const records = await bam.getRecordsForRange('chr1', 10000, 20000)
@@ -28,8 +30,11 @@ for (const record of records) {
 }
 ```
 
-Local files take `bamPath` and `baiPath`. A CSI index takes `csiUrl` or
-`csiPath`, and is required for references longer than 2^29.
+[`@gmod/range-cache-filehandle`](https://github.com/GMOD/range-cache-filehandle)
+merges nearby reads into one HTTP request and reuses bytes across queries.
+`bamUrl` and `baiUrl` also work, without that cache. Local files take `bamPath`
+and `baiPath`. A CSI index takes `csiFilehandle`, `csiUrl` or `csiPath`, and is
+required for references longer than 2^29.
 
 - Coordinates are 0-based half-open, where `samtools view` takes 1-based closed,
   so `samtools view file.bam ctgA:1-50000` returns the same records as
@@ -113,26 +118,14 @@ await bam.getRecordsForRange('chr1', 0, 1_000_000, {
 
 ## Performance
 
-[`@gmod/range-cache-filehandle`](https://github.com/GMOD/range-cache-filehandle)
-merges nearby reads into one HTTP request and reuses bytes across queries:
-
-```typescript
-import { RemoteFileWithRangeCache } from '@gmod/range-cache-filehandle'
-
-const bam = new BamFile({
-  bamFilehandle: new RemoteFileWithRangeCache(url),
-  baiFilehandle: new RemoteFileWithRangeCache(`${url}.bai`),
-})
-```
-
 A worker pool decompresses BGZF across threads:
 
 ```typescript
 import { getSharedWorkerPool } from '@gmod/bgzf-filehandle'
 
 const bam = new BamFile({
-  bamUrl,
-  baiUrl,
+  bamFilehandle: new RemoteFileWithRangeCache(url),
+  baiFilehandle: new RemoteFileWithRangeCache(`${url}.bai`),
   bgzfWorkerPool: getSharedWorkerPool(),
 })
 ```
