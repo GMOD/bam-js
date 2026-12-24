@@ -1,3 +1,21 @@
+## [10.3.2](https://github.com/GMOD/bam-js/compare/v10.3.1...v10.3.2) (2026-12-24)
+
+### Documentation
+
+- Lead with @gmod/range-cache-filehandle for remote files ([3c20a94](https://github.com/GMOD/bam-js/commit/3c20a94910cefbc2f3973fc0360efc3302a85bc0))
+- Npm trust needs --allow-publish and npm 11.15 ([4008e44](https://github.com/GMOD/bam-js/commit/4008e449196c423b3952ef517eecc1562e84bb8b))
+- ADR 0024 gets browser, worker-pool and HTTP timings ([d708ab2](https://github.com/GMOD/bam-js/commit/d708ab292cc03239a2753fa18131aefa61abb459))
+- ADR 0024 says what the cells save inside JBrowse ([ddd675f](https://github.com/GMOD/bam-js/commit/ddd675f7195587c97d62437e733d436c34623794))
+
+### Performance Improvements
+
+- Key the chunk cache on cells, so a pan re-reads nothing ([7b763e0](https://github.com/GMOD/bam-js/commit/7b763e08b0869c7328312e1c469ea9977befc03a))
+
+### Tests
+
+- A test per kind of segment cut, so a busy machine does not time one out ([8a916bc](https://github.com/GMOD/bam-js/commit/8a916bce2c705fb6cde13ed572e8c57d92f81155))
+- A segment mismatch names the first differing record, where printing the diff took minutes ([a3e46b4](https://github.com/GMOD/bam-js/commit/a3e46b4ff1e0d76901775ee07eff90403c08cfc1))
+
 ## [10.3.1](https://github.com/GMOD/bam-js/compare/v10.3.0...v10.3.1) (2026-12-10)
 
 ### Chores
