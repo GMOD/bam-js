@@ -173,3 +173,16 @@ test('indexCov on a CSI-indexed file is empty rather than an error', async () =>
   await b.getHeader()
   expect(await b.indexCov(b.indexToChr![0]!.refName)).toEqual([])
 })
+
+// 8 ** 9 leaf bins, of which the file uses four
+test('an open-ended query on a deep index visits only the bins it has', async () => {
+  const b = new BamFile({
+    bamPath: 'test/data/deep_bins.bam',
+    csiPath: 'test/data/deep_bins.bam.csi',
+  })
+  await b.getHeader()
+  const start = performance.now()
+  const records = await b.getRecordsForRange('chr1', 0, Infinity)
+  expect(performance.now() - start).toBeLessThan(2000)
+  expect(records.map(r => r.name)).toEqual(['r0', 'r1', 'r2', 'r3'])
+}, 120_000)

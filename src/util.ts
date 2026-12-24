@@ -462,6 +462,27 @@ export function coalesceCells(cells: Chunk[]) {
 // The pseudo-bin's mapped-record count, a little-endian uint64. Read as two
 // 32-bit halves rather than via BigInt: exact up to Number.MAX_SAFE_INTEGER,
 // which is far past any real record count, and allocates nothing.
+export function sortedBins(binIndex: Record<number, Chunk[]>) {
+  return Object.keys(binIndex)
+    .map(Number)
+    .sort((a, b) => a - b)
+}
+
+/** The index of the first entry of `sorted` that is at least `value`. */
+export function firstAtLeast(sorted: number[], value: number) {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (sorted[mid]! < value) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  return lo
+}
+
 export function parsePseudoBin(bytes: Uint8Array, offset: number) {
   const low =
     bytes[offset]! |

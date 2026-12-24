@@ -8,6 +8,7 @@ import {
   parseNameBytes,
   parsePseudoBin,
   partitionCells,
+  sortedBins,
 } from './util.ts'
 import { VirtualOffset, fromBytes } from './virtualOffset.ts'
 
@@ -188,6 +189,7 @@ export default class CSI extends IndexFile<CsiParsed> {
       clampChunkEnds(chunks)
       return {
         binIndex,
+        bins: sortedBins(binIndex),
         cells: lazy(() => partitionCells(chunks)),
         loffsets,
         stats: pseudoBinStats,

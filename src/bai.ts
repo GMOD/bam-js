@@ -5,6 +5,7 @@ import {
   minVirtualOffset,
   parsePseudoBin,
   partitionCells,
+  sortedBins,
 } from './util.ts'
 import { fromBytes } from './virtualOffset.ts'
 
@@ -223,6 +224,7 @@ export default class BAI extends IndexFile<BaiParsed> {
       clampChunkEnds(chunks, linearBlockPositions)
       return {
         binIndex,
+        bins: sortedBins(binIndex),
         cells: lazy(() => partitionCells(chunks, linearBlockPositions)),
         linearBlockPositions,
         linearDataPositions,

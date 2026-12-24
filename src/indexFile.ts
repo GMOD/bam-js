@@ -4,6 +4,7 @@ import QuickLRU from '@jbrowse/quick-lru'
 import {
   chunksLikelyRead,
   coalesceCells,
+  firstAtLeast,
   optimizeChunks,
   selectCells,
 } from './util.ts'
@@ -27,6 +28,8 @@ export interface IndexQueryOpts extends BaseOpts {
 
 export interface RefIndex {
   binIndex: Record<number, Chunk[]>
+  /** the bins binIndex holds, ascending */
+  bins: number[]
   /** see `partitionCells`; built on first use, since `lineCount` needs none */
   cells: () => Chunk[]
   stats?: { lineCount: number }
@@ -204,14 +207,17 @@ export default abstract class IndexFile<
       return []
     }
     const chunks: Chunk[] = []
-    const { binIndex } = ba
+    const { binIndex, bins } = ba
     for (const [start, end] of overlappingBins) {
-      for (let bin = start; bin <= end; bin++) {
-        const binChunks = binIndex[bin]
-        if (binChunks) {
-          for (let i = 0, l = binChunks.length; i < l; i++) {
-            chunks.push(binChunks[i]!)
-          }
+      // Walk the bins the index has, not every bin in the range: a contig-wide
+      // range covers 8 ** depth leaves
+      for (
+        let i = firstAtLeast(bins, start);
+        i < bins.length && bins[i]! <= end;
+        i++
+      ) {
+        for (const chunk of binIndex[bins[i]!]!) {
+          chunks.push(chunk)
         }
       }
     }
