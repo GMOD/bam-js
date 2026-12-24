@@ -1,3 +1,9 @@
+## [10.3.3](https://github.com/GMOD/bam-js/compare/v10.3.2...v10.3.3) (2026-12-24)
+
+### Bug Fixes
+
+- The BAI and CSI classes answer in merged chunks again, so @gmod/bcf stops reading up to 1.8x the bytes ([3ede856](https://github.com/GMOD/bam-js/commit/3ede856fb8df806a056e763b517d8cb3833e9d63))
+
 ## [10.3.2](https://github.com/GMOD/bam-js/compare/v10.3.1...v10.3.2) (2026-12-24)
 
 ### Documentation
