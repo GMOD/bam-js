@@ -103,6 +103,20 @@ after the first view; requests and bytes are for all eight.
 | chr22_nanopore  | 219 → 133ms |    6 → 6 | 19.3 → 12.3MB |
 | out.bam         | 129 → 221ms |    3 → 5 |   6.5 → 3.0MB |
 
+Inside JBrowse the gain is smaller, because its own extraction of the reads
+costs several times the query. CPU over the windows it asks for in six pans of
+0.6 of the view, min of 3-9 rounds:
+
+| file, view            | query before → after | extraction | whole pan |
+| --------------------- | -------------------: | ---------: | --------: |
+| 30x short read, 10kb  |            43 → 18ms |      130ms |      -14% |
+| 200x short read, 10kb |          324 → 117ms |      992ms |      -16% |
+| shortreads_300x, 5kb  |            85 → 37ms |      433ms |       -9% |
+| chr22_nanopore, 10kb  |           105 → 29ms |      625ms |      -10% |
+
+Its worker payloads matched byte for byte in the running app. JBrowse reads
+through a range cache, so there it saves inflating, not downloading.
+
 ## Consequences
 
 - **A span's buffer stays until its last cell goes.** Records are views into it,
