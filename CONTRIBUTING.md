@@ -38,8 +38,8 @@ Releases publish automatically via GitHub Actions using npm trusted publishing
 publishing attaches provenance without a `--provenance` flag.
 
 This repo is already configured, and setting up a new package takes
-`npm trust github <pkg> --file publish.yml --repo GMOD/<repo>` (requires
-npm >=11.10.0 and 2FA).
+`npm trust github <pkg> --file publish.yml --repo GMOD/<repo> --allow-publish`
+(requires npm >=11.15.0 and 2FA).
 
 Once npm publish succeeds, the `release` job creates the GitHub release for the
 tag. `scripts/release-notes.sh` copies the release notes from that version's
