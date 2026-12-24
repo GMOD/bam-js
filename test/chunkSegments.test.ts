@@ -72,6 +72,17 @@ function decoded(r: BAMFeature) {
   return JSON.stringify(r.toJSON())
 }
 
+/** in place of comparing whole lists, whose diff takes minutes to print */
+function firstDifference(got: string[], want: string[]) {
+  const length = Math.max(got.length, want.length)
+  for (let i = 0; i < length; i++) {
+    if (got[i] !== want[i]) {
+      return { record: i, got: got[i], want: want[i] }
+    }
+  }
+  return undefined
+}
+
 function recordStarts(buffer: Uint8Array) {
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength)
   const starts: number[] = []
@@ -125,9 +136,11 @@ describe.each(FIXTURES)(
       expect(identities.length).toBeGreaterThan(10)
 
       const records = read(split(buffer, cutsOf(starts, buffer.length)))
-      expect(records.map(identity)).toStrictEqual(identities)
+      expect(firstDifference(records.map(identity), identities)).toBeUndefined()
       // every decoded field, so a record cut short or misaligned shows
-      expect(records.map(decoded)).toStrictEqual(decodedRecords)
+      expect(
+        firstDifference(records.map(decoded), decodedRecords),
+      ).toBeUndefined()
     })
   },
 )
