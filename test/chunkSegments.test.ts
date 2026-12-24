@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 
 import { scanBgzfBlocks, unzip, unzipChunkSlice } from '@gmod/bgzf-filehandle'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import Chunk from '../src/chunk.ts'
 import { BamFile } from '../src/index.ts'
@@ -68,6 +68,10 @@ function identity(r: BAMFeature) {
   return `${r.fileOffset}|${r.name}|${r.start}`
 }
 
+function decoded(r: BAMFeature) {
+  return JSON.stringify(r.toJSON())
+}
+
 function recordStarts(buffer: Uint8Array) {
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength)
   const starts: number[] = []
@@ -77,42 +81,54 @@ function recordStarts(buffer: Uint8Array) {
   return starts
 }
 
-test.each(FIXTURES)(
-  'segments give the same records as one buffer: %s',
-  async file => {
-    const bam = new BamFile({ bamPath: file })
-    await bam.getHeader()
-    const { chunk, slice } = await wholeFileChunk(file)
-    const { buffer, cpositions, dpositions } = slice
-    const joined = bam.readBamFeatures(buffer, cpositions, dpositions, chunk)
-    expect(joined.length).toBeGreaterThan(10)
-    const expected = joined.map(identity)
-    const starts = recordStarts(buffer)
-
-    const cutsBy: Record<string, number[]> = {
-      'record boundaries': starts.filter((_, i) => i % 3 === 0),
-      'inside a record': starts.map(s => s + 37),
-      'inside the size field': starts.flatMap((s, i) => [s + 1 + (i % 3)]),
-      'every 1000 bytes': Array.from(
-        { length: Math.floor(buffer.length / 1000) },
+const CUTS: [string, (starts: number[], length: number) => number[]][] = [
+  ['at record boundaries', starts => starts.filter((_, i) => i % 3 === 0)],
+  ['inside a record', starts => starts.map(s => s + 37)],
+  ['inside the size field', starts => starts.map((s, i) => s + 1 + (i % 3))],
+  [
+    'at every 1000 bytes',
+    (_, length) =>
+      Array.from(
+        { length: Math.floor(length / 1000) },
         (_, i) => (i + 1) * 1000,
       ),
-    }
-    for (const [label, cuts] of Object.entries(cutsBy)) {
-      const segments = split(buffer, cuts)
-      const records = bam.readBamFeatures(
-        segments,
-        cpositions,
-        dpositions,
-        chunk,
-      )
-      expect(records.map(identity), label).toStrictEqual(expected)
+  ],
+]
+
+async function readJoined(file: string) {
+  const bam = new BamFile({ bamPath: file })
+  await bam.getHeader()
+  const { chunk, slice } = await wholeFileChunk(file)
+  const { buffer, cpositions, dpositions } = slice
+  const read = (data: Uint8Array | Uint8Array[]) =>
+    bam.readBamFeatures(data, cpositions, dpositions, chunk)
+  const joined = read(buffer)
+  return {
+    buffer,
+    read,
+    starts: recordStarts(buffer),
+    identities: joined.map(identity),
+    decodedRecords: joined.map(decoded),
+  }
+}
+
+describe.each(FIXTURES)(
+  'segments give the same records as one buffer: %s',
+  file => {
+    // read by whichever test runs first: decoding a file's records whole takes
+    // seconds, and a test per kind of cut keeps each inside the timeout
+    let joined: ReturnType<typeof readJoined> | undefined
+
+    test.each(CUTS)('cut %s', async (_, cutsOf) => {
+      joined ??= readJoined(file)
+      const { buffer, read, starts, identities, decodedRecords } = await joined
+      expect(identities.length).toBeGreaterThan(10)
+
+      const records = read(split(buffer, cutsOf(starts, buffer.length)))
+      expect(records.map(identity)).toStrictEqual(identities)
       // every decoded field, so a record cut short or misaligned shows
-      expect(
-        records.map(r => JSON.stringify(r.toJSON())),
-        label,
-      ).toStrictEqual(joined.map(r => JSON.stringify(r.toJSON())))
-    }
+      expect(records.map(decoded)).toStrictEqual(decodedRecords)
+    })
   },
 )
 
