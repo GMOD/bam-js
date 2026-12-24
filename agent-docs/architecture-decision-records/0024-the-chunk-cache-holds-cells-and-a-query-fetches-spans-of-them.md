@@ -90,6 +90,19 @@ Time from a local file without a worker pool, interleaved, min of 6-25 rounds:
 Identical code differed by up to 24% on the cold rows, so those show no change
 in either direction. The warm cost is one cache lookup per cell.
 
+In headless Chromium with the shared inflate pool, over HTTP with 40ms added to
+each request and no bandwidth limit, on a busy machine, min of 3. Records
+matched in every window, with and without the pool. The pan is the seven steps
+after the first view; requests and bytes are for all eight.
+
+| file            |    pan time | requests |         bytes |
+| --------------- | ----------: | -------: | ------------: |
+| 30x short read  | 381 → 116ms |    6 → 4 |   3.2 → 1.2MB |
+| 200x short read | 549 → 203ms |    6 → 4 |  18.3 → 6.2MB |
+| shortreads_300x |  135 → 30ms |    4 → 3 |   8.4 → 5.2MB |
+| chr22_nanopore  | 219 → 133ms |    6 → 6 | 19.3 → 12.3MB |
+| out.bam         | 129 → 221ms |    3 → 5 |   6.5 → 3.0MB |
+
 ## Consequences
 
 - **A span's buffer stays until its last cell goes.** Records are views into it,
@@ -111,4 +124,6 @@ in either direction. The warm cost is one cache lookup per cell.
   60.7MB against 192.8MB after a twelve-step pan at 200x.
 - A cell cannot be smaller than the pieces its bin chunks cut it into, so at
   1000x, where one 16kb bin holds 7MB, nothing changes.
-- Nothing here was measured in a browser or with a worker pool.
+- **A pan can make more requests.** `max_off` used to keep or drop a merged
+  chunk whole, so a query often read ahead of itself. It now reads only its own
+  cells, and the next step may have to ask again: `out.bam` below.
