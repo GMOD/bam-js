@@ -58,6 +58,12 @@ flight no longer bounds the requests (ADR 0008): a query over a cache holding
 every other cell of `out.bam` started 81 at once. `limitConcurrency` bounds the
 requests themselves, six per query.
 
+Only `BamFile` reads cells. A query reads each cell it touches whole, and that
+extra pays for itself in a cache keyed on cells; `@gmod/bcf` caches the chunks
+`CSI.blocksForRange` returns, so 10.3.2 made its first views of a synthetic
+120-sample BCF read up to 1.8x the bytes and its pans 11-37% more. The index
+answers in merged chunks again unless passed `cells`.
+
 ## Measurements
 
 Bytes and requests over 64 windows per file: 24 cold (500bp, 5kb and 50kb) and
@@ -116,6 +122,19 @@ costs several times the query. CPU over the windows it asks for in six pans of
 
 Its worker payloads matched byte for byte in the running app. JBrowse reads
 through a range cache, so there it saves inflating, not downloading.
+
+Spliced reads scatter small chunks through the coarse bins, so there a first
+view reads more: 12 first views and their six 0.3-window pans, by window.
+
+| file                     | window | first views before |  after | pans before |  after |
+| ------------------------ | -----: | -----------------: | -----: | ----------: | -----: |
+| HBR brain RNA-seq, chr22 |   20kb |             1.62MB | 2.04MB |      2.83MB | 1.10MB |
+| HBR brain RNA-seq, chr22 |  100kb |             2.47MB | 2.90MB |      9.40MB | 2.62MB |
+| UHR RNA-seq, chr22       |   20kb |             1.71MB | 2.45MB |      3.03MB | 0.99MB |
+| UHR RNA-seq, chr22       |  100kb |             2.65MB | 3.29MB |     11.98MB | 4.26MB |
+| TTRE Iso-Seq, chr2       |   20kb |             2.09MB | 2.40MB |      1.11MB | 0.71MB |
+
+The worst was 58%, on 2kb windows of UHR: 64KB a view.
 
 ## Consequences
 

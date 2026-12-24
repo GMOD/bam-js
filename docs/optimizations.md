@@ -64,9 +64,9 @@ binning scheme, which is far more than a query reads. Before any I/O,
   while the merge declines to join them, which on `test/data/out.bam` had 5 of
   6551 records coming back duplicated.
 
-`blocksForRange` then maps the merged chunks onto cells, a fixed partition of
-the file that the chunk cache is keyed on, so a pan reads only cells it has not
-seen
+For `BamFile`, `blocksForRange` then maps the merged chunks onto cells, a fixed
+partition of the file that the chunk cache is keyed on, so a pan reads only
+cells it has not seen
 ([ADR 0024](../agent-docs/architecture-decision-records/0024-the-chunk-cache-holds-cells-and-a-query-fetches-spans-of-them.md)).
 It drops the cells that start at or past `max_off`, computed from the binning
 index alone as in htslib's `hts_itr_query`

@@ -20,6 +20,11 @@ export interface Region {
   end: number
 }
 
+export interface IndexQueryOpts extends BaseOpts {
+  /** answer in spans of `BamFile`'s cache cells; see `blocksForRange` */
+  cells?: boolean
+}
+
 export interface RefIndex {
   binIndex: Record<number, Chunk[]>
   /** see `partitionCells`; built on first use, since `lineCount` needs none */
@@ -174,11 +179,17 @@ export default abstract class IndexFile<
     max: number,
   ): number | undefined
 
+  /**
+   * The merged chunks to read for a range or, with `opts.cells`, the spans of
+   * cells covering them (ADR 0024). Cells round a read up to the piece the
+   * chunk cache is keyed on, which pays for itself only in a cache that is:
+   * `@gmod/bcf` keys its own on the chunks this returns.
+   */
   async blocksForRange(
     refId: number,
     min: number,
     max: number,
-    opts: BaseOpts = {},
+    opts: IndexQueryOpts = {},
   ): Promise<Chunk[]> {
     if (min < 0) {
       min = 0
@@ -204,17 +215,17 @@ export default abstract class IndexFile<
         }
       }
     }
-    // `past` drops cells, whose spans it cannot move, so it narrows the read
-    // without changing a cache key (ADR 0023). `lowest` only drops whole bin
-    // chunks: before 1.15 htslib left placed unmapped reads out of the linear
-    // index, so a cell below `lowest` can hold one (ADR 0024).
-    const lowest = this.getLowestChunk(ba, min)
+    // `past` drops whole merged chunks, or cells, never trimming one: a trim
+    // would move a cache key (ADR 0023). `lowest` only drops whole bin chunks:
+    // before 1.15 htslib left placed unmapped reads out of the linear index, so
+    // a cell below `lowest` can hold one (ADR 0024).
     const past = maxOffset(binIndex, max, this.minShift, this.depth)
-    return coalesceCells(
-      selectCells(ba.cells(), optimizeChunks(chunks, lowest)).filter(
-        cell => !past || compareOffsets(cell.minv, past) < 0,
-      ),
-    )
+    const beforePast = (chunk: Chunk) =>
+      !past || compareOffsets(chunk.minv, past) < 0
+    const merged = optimizeChunks(chunks, this.getLowestChunk(ba, min))
+    return opts.cells
+      ? coalesceCells(selectCells(ba.cells(), merged).filter(beforePast))
+      : merged.filter(beforePast)
   }
 
   // SYNC: ~/src/gmod/tabix-js/src/indexFile.ts parse — same shape and the same
@@ -284,7 +295,7 @@ export default abstract class IndexFile<
    * Still summed over merged chunks rather than per region, so two regions
    * sharing a chunk are charged for it once.
    */
-  async estimatedBytesForRegions(regions: Region[], opts?: BaseOpts) {
+  async estimatedBytesForRegions(regions: Region[], opts?: IndexQueryOpts) {
     const indexData = await this.parse(opts)
     const blockResults = await Promise.all(
       regions.map(async r => {

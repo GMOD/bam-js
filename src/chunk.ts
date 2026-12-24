@@ -10,9 +10,9 @@ export default class Chunk {
   // from the index, so this defaults to a full max-size block past maxv. It can
   // be tightened to the next known block boundary via clampChunkEnds.
   public endPosition: number
-  // The cache cells a fetched span is made of, in file order. Set on the chunks
-  // `blocksForRange` returns, whose own span depends on the query; a cell's
-  // never does (ADR 0024).
+  // The cache cells a fetched span is made of, in file order. Set on the spans
+  // `BamFile` reads, whose own extent depends on the query; a cell's never does
+  // (ADR 0024).
   public cells?: Chunk[]
 
   constructor(

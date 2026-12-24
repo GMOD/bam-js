@@ -574,7 +574,10 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     if (chrId === undefined || !this.index) {
       return []
     }
-    const chunks = await this.index.blocksForRange(chrId, min, max, opts)
+    const chunks = await this.index.blocksForRange(chrId, min, max, {
+      ...opts,
+      cells: true,
+    })
     return this._fetchChunkFeatures(chunks, chrId, chr, min, max, opts)
   }
 
@@ -908,12 +911,13 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     // By reference: the index keeps the last few it parsed, and mates in file
     // order would evict and re-parse them over and over.
     unpaired.sort((a, b) => a.next_refid - b.next_refid)
+    const indexOpts = { ...opts, cells: true }
     const matePromises = unpaired.map(f =>
       this.index!.blocksForRange(
         f.next_refid,
         f.next_pos,
         f.next_pos + 1,
-        opts,
+        indexOpts,
       ),
     )
 
@@ -1187,7 +1191,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     const seqId = await this.getSeqId(seqName, opts)
     return !this.index || seqId === undefined
       ? []
-      : this.index.blocksForRange(seqId, start, end, opts)
+      : this.index.blocksForRange(seqId, start, end, { ...opts, cells: true })
   }
 
   clearFeatureCache() {
@@ -1206,6 +1210,6 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       const refId = this.chrToIndex?.[r.refName]
       return refId === undefined ? [] : [{ refId, start: r.start, end: r.end }]
     })
-    return this.index.estimatedBytesForRegions(mapped, opts)
+    return this.index.estimatedBytesForRegions(mapped, { ...opts, cells: true })
   }
 }

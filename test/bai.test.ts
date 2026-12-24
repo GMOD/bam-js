@@ -675,7 +675,7 @@ test('estimatedBytesForRegions forecasts what a query really reads', async () =>
   const region = { refName: '1', start: 0, end: 10_000 }
   const estimate = await ti.estimatedBytesForRegions([region])
 
-  const chunks = await ti.index!.blocksForRange(0, region.start, region.end)
+  const chunks = await ti.blocksForRange('1', region.start, region.end)
   const everyChunk = chunks.reduce((a, c) => a + c.fetchedSize(), 0)
 
   fetched = 0
@@ -1034,9 +1034,50 @@ test('a read below the linear index is kept with its bin chunk', async () => {
   ])
   const filehandle = new LocalFile('unused')
   filehandle.readFile = (async () => bytes) as typeof filehandle.readFile
-  const [chunk] = await new BAI({ filehandle }).blocksForRange(0, 0, 1)
+  const [chunk] = await new BAI({ filehandle }).blocksForRange(0, 0, 1, {
+    cells: true,
+  })
   expect(chunk!.minv).toMatchObject({ blockPosition: 1000, dataPosition: 0 })
   expect(chunk!.cells).toHaveLength(2)
+})
+
+// @gmod/bcf reads and caches the chunks the index returns, so a cell's rounding
+// up to its neighbours would only cost it bytes.
+test('the index answers in its own chunks unless asked for cells', async () => {
+  const small: [number, number][] = [
+    [50_000, 0],
+    [50_000, 900],
+  ]
+  const bytes = buildBai(
+    {
+      // three finest bins in a row, the middle one small
+      4681: [[[1000, 0], small[0]!]],
+      4682: [small],
+      4683: [[small[1]!, [100_000, 0]]],
+    },
+    [[1000, 0], small[0]!, small[1]!],
+  )
+  const filehandle = new LocalFile('unused')
+  filehandle.readFile = (async () => bytes) as typeof filehandle.readFile
+  const bai = new BAI({ filehandle })
+  const [start, end] = [16384, 16385]
+
+  const [chunk] = await bai.blocksForRange(0, start, end)
+  expect([chunk!.minv, chunk!.maxv].map(String)).toEqual([
+    '50000:0',
+    '50000:900',
+  ])
+  expect(chunk!.cells).toBeUndefined()
+
+  const [span] = await bai.blocksForRange(0, start, end, { cells: true })
+  expect([span!.minv, span!.maxv].map(String)).toEqual(['1000:0', '100000:0'])
+
+  const region = { refId: 0, start, end }
+  const estimate = await bai.estimatedBytesForRegions([region])
+  expect(estimate).toBe(chunk!.fetchedSize())
+  expect(estimate).toBeLessThan(
+    await bai.estimatedBytesForRegions([region], { cells: true }),
+  )
 })
 
 // The index keeps the last few references it parsed, so mates looked up in file
