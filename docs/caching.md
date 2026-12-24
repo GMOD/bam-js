@@ -71,29 +71,21 @@ decompressed bytes, not the heap. On deep data the heap can be much larger:
   time you touch them, and a renderer touches them on every visible read. On
   `chr22_nanopore_subset.bam`, a chunk weighed at 20.4MB retained a further
   7.8MB (+38%) once its 383 records had been consumed.
+- Cells fetched in one request share its inflated buffer, which stays until the
+  last of them is evicted. With a budget of only a few windows, the cache held
+  up to 1.6x the bytes it reported.
 
 Size these against what you want to keep, and bound total memory in code that
 can see the whole process.
 
-## A hit needs the same chunk span, not just the same bytes
+## The cache unit is smaller than the fetch unit
 
-The cache keys on the _merged_ chunk span a query resolved to, and merging
-depends on the query, so a pan whose windows overlap decodes the same bytes
-under two keys. One parse fully redoing another happens on shallow-to-moderate
-short-read files whose bin chunks abut, including the volvox demo file, where
-71% of what a twelve-window pan decompresses is redundant. It does not affect
-deep long-read data at ordinary zoom.
-
-Keying on raw chunks recovers it without costing bytes, but the fetch unit must
-stay merged for the I/O reasons in
-[optimizations.md](optimizations.md#choosing-and-fetching-chunks), so one fetch
-would fill several cache entries, and entry counts on long-read files rise up to
-7x (60 to 179). A canonical partition of the index has fewer entries than the
-merged key and fills one entry per fetch, so `@gmod/shared-read-cache` needs no
-change. Neither is built. Serving a subset from a cached superset looks cheaper
-and is wrong.
-[ADR 0019](../agent-docs/architecture-decision-records/0019-the-chunk-cache-key-slides-as-a-query-pans.md)
-has the numbers and the design.
+The cache keys on cells, a fixed partition of the file taken from the index, so
+two queries over the same bytes agree on the key however they overlap. A query
+fetches each run of cells it is missing as one request, and a pan reads only the
+cells it has not seen. On a 200x short-read BAM, 40 pan steps read 55MB, against
+150MB when the key was the span each query resolved to.
+([ADR 0024](../agent-docs/architecture-decision-records/0024-the-chunk-cache-holds-cells-and-a-query-fetches-spans-of-them.md))
 
 ## The byte-range cache underneath
 

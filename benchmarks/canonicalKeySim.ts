@@ -1,3 +1,7 @@
+// Kept for ADR 0019's figures, which it overcounts: `selectCanonical` compares
+// block positions only, so it charges a query for a neighbour that shares its
+// boundary block. ADR 0024 has the corrected sizing and what shipped.
+//
 // Simulate cache-key strategies for the chunk feature cache, off the index
 // alone — no reads, no decompression, no library change.
 //

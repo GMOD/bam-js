@@ -11,18 +11,22 @@ import {
   MAX_CONCURRENT_CHUNK_READS,
   appendInRange,
   bytesToFinishRecord,
+  coalesceCells,
   concatUint8Array,
   contentHash53,
-  optimizeChunks,
+  limitConcurrency,
   parseBamHeader,
   readBlockSize,
   resolveFilehandle,
   throwIfAborted,
 } from './util.ts'
 
+import { compareOffsets } from './virtualOffset.ts'
+
 import type Chunk from './chunk.ts'
 import type { PackedReference } from './reference.ts'
-import type { BamOpts, BaseOpts } from './util.ts'
+import type { BamOpts, BaseOpts, Limiter } from './util.ts'
+import type { OffsetCoords } from './virtualOffset.ts'
 import type { BgzfWorkerPool } from '@gmod/bgzf-filehandle'
 import type { Budget } from '@gmod/shared-read-cache'
 import type { GenericFilehandle } from 'generic-filehandle2'
@@ -121,15 +125,45 @@ interface ChunkEntry<T> {
  * An empty chunk says nothing about position, so it never stops the walk.
  */
 function isPastQuery(
-  features: { ref_id: number; start: number }[] | undefined,
+  cells: { ref_id: number; start: number }[][] | undefined,
   chrId: number,
   max: number,
 ) {
-  const first = features?.[0]
+  const first = cells?.find(features => features.length > 0)?.[0]
   return (
     !!first &&
     (first.ref_id > chrId || (first.ref_id === chrId && first.start >= max))
   )
+}
+
+/**
+ * Where a virtual offset falls in a span's joined decompressed bytes. The first
+ * block is trimmed to the span's start, so its `dpositions` entry is that start
+ * rather than 0.
+ */
+function joinedOffset(
+  { blockPosition, dataPosition }: OffsetCoords,
+  span: Chunk,
+  cpositions: ArrayLike<number>,
+  dpositions: ArrayLike<number>,
+) {
+  const minData = span.minv.dataPosition
+  if (blockPosition <= span.minv.blockPosition) {
+    return dataPosition - minData
+  }
+  let lo = 1
+  let hi = cpositions.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (cpositions[mid]! >= blockPosition) {
+      hi = mid
+    } else {
+      lo = mid + 1
+    }
+  }
+  return lo < cpositions.length
+    ? dpositions[lo]! + dataPosition - minData
+    : Number.POSITIVE_INFINITY
 }
 
 function chunkCacheKey(chunk: Chunk) {
@@ -371,7 +405,6 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       // buffer and entry count says nothing about memory
       sizeOf: entry => entry.bytes,
       cacheKey: chunkCacheKey,
-      fill: (chunk, signal) => this._readChunkFeatures(chunk, { signal }),
     })
 
     const bamFh = resolveFilehandle(bamFilehandle, bamPath, bamUrl)
@@ -646,7 +679,12 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     }
   }
 
-  // Parsed records for a chunk, reading and decompressing it only on a miss.
+  // Parsed records for a chunk, one list per cell, reading and decompressing
+  // only the cells that miss. The cells are the cache unit and the chunk is the
+  // fetch unit: a run of misses is one request, inflated together, since
+  // neighbouring cells share a BGZF block. Cells already held split a chunk into
+  // several runs, so `limit`, one per query, is what bounds the requests in
+  // flight (ADR 0008); the callers' pools only bound chunks.
   // Every path that wants a chunk's features goes through here — mate lookups
   // included, since a viewAsPairs query revisits the same mate chunks each time
   // the view moves.
@@ -659,12 +697,38 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
   private async _cachedChunkFeatures(
     chunk: Chunk,
     opts: BaseOpts,
-  ): Promise<T[]> {
-    // The cache does the rest: one read per chunk shared by every caller that
+    limit: Limiter,
+  ): Promise<T[][]> {
+    const cache = this.chunkFeatureCache
+    const cells = chunk.cells ?? [chunk]
+    const fills = new Map<
+      Chunk,
+      (signal: AbortSignal) => Promise<ChunkEntry<T>>
+    >()
+    for (const span of coalesceCells(cells.filter(cell => !cache.has(cell)))) {
+      // Used for its one entry: it gives the read the lifetime of the cells
+      // waiting on it, so it is cancelled only once all of them are.
+      const read = new SharedReadCache<Chunk, ChunkEntry<T>[]>({
+        cacheKey: chunkCacheKey,
+        fill: (key, signal) =>
+          limit(() => {
+            // every waiter may have gone while this was queued
+            throwIfAborted(signal)
+            return this._readChunkFeatures(key, { signal })
+          }),
+      })
+      for (const [i, cell] of span.cells!.entries()) {
+        fills.set(cell, async signal => (await read.get(span, signal))[i]!)
+      }
+    }
+    // The cache does the rest: one read per cell shared by every caller that
     // asks for it while it is in flight, cancelled only once every one of them
-    // has given up (ADR 0007), and bounded by decompressed bytes.
-    const entry = await this.chunkFeatureCache.get(chunk, opts.signal)
-    return entry.features
+    // has given up (ADR 0007), and bounded by decompressed bytes. No await
+    // between has() above and get() here, or a cell could land in between.
+    const entries = await Promise.all(
+      cells.map(cell => cache.get(cell, opts.signal, fills.get(cell))),
+    )
+    return entries.map(entry => entry.features)
   }
 
   private async _fetchChunkFeatures(
@@ -677,6 +741,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
   ) {
     const { viewAsPairs, onProgress } = opts
     const result: T[] = []
+    const limit = limitConcurrency(MAX_CONCURRENT_CHUNK_READS)
 
     let totalBytes = 0
     for (let ci = 0, cl = chunks.length; ci < cl; ci++) {
@@ -685,13 +750,13 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     let downloadedBytes = 0
     onProgress?.(0, totalBytes)
 
-    const featureLists = new Array<T[] | undefined>(chunks.length)
+    const featureLists = new Array<T[][] | undefined>(chunks.length)
     if (chunks.length === 1) {
       // Very common — most small files, and any query landing inside one bin.
       // Worth its own path: the pool below allocates a closure, a worker array
       // and a Promise.all, all of which is pure overhead for one chunk and
       // measurable on queries that take ~0.2ms.
-      featureLists[0] = await this._cachedChunkFeatures(chunks[0]!, opts)
+      featureLists[0] = await this._cachedChunkFeatures(chunks[0]!, opts, limit)
       onProgress?.(totalBytes, totalBytes)
     } else {
       // Fetch the chunks concurrently. A query routinely spans a dozen or more
@@ -703,7 +768,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       // every chunk of a whole-chromosome query at once.
       const readOne = async (ci: number) => {
         const chunk = chunks[ci]!
-        featureLists[ci] = await this._cachedChunkFeatures(chunk, opts)
+        featureLists[ci] = await this._cachedChunkFeatures(chunk, opts, limit)
         downloadedBytes += chunk.fetchedSize()
         onProgress?.(downloadedBytes, totalBytes)
       }
@@ -790,8 +855,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     // has always been handed.)
     for (let ci = 0, cl = chunks.length; ci < cl; ci++) {
       // undefined for chunks the early stop skipped
-      const features = featureLists[ci]
-      if (features) {
+      for (const features of featureLists[ci] ?? []) {
         appendInRange(features, chrId, min, max, result)
       }
     }
@@ -828,7 +892,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       readIds.add(r.fileOffset)
     }
 
-    const matePromises: Promise<Chunk[]>[] = []
+    const unpaired: T[] = []
     for (let i = 0, l = records.length; i < l; i++) {
       const f = records[i]!
       if (
@@ -838,34 +902,51 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
           (f.next_refid === chrId &&
             Math.abs(f.start - f.next_pos) < maxInsertSize))
       ) {
-        matePromises.push(
-          this.index.blocksForRange(
-            f.next_refid,
-            f.next_pos,
-            f.next_pos + 1,
-            opts,
-          ),
-        )
+        unpaired.push(f)
       }
     }
+    // By reference: the index keeps the last few it parsed, and mates in file
+    // order would evict and re-parse them over and over.
+    unpaired.sort((a, b) => a.next_refid - b.next_refid)
+    const matePromises = unpaired.map(f =>
+      this.index!.blocksForRange(
+        f.next_refid,
+        f.next_pos,
+        f.next_pos + 1,
+        opts,
+      ),
+    )
 
-    // Each mate's lookup is merged on its own, so two of them can resolve to
-    // different spans over the same records. Merging the union again makes
-    // them disjoint, which is what keeps a mate in the overlap from coming
-    // back once per span.
-    const mateChunks = optimizeChunks((await Promise.all(matePromises)).flat())
+    // Two mates' lookups resolve to different spans over the same cells, so
+    // the union is taken over cells, by key. That is what keeps a mate from
+    // coming back once per span.
+    const mateCells = new Map<string, Chunk>()
+    for (const chunk of (await Promise.all(matePromises)).flat()) {
+      for (const cell of chunk.cells ?? [chunk]) {
+        mateCells.set(chunkCacheKey(cell), cell)
+      }
+    }
+    const mateChunks = coalesceCells(
+      [...mateCells.values()].sort((a, b) => compareOffsets(a.minv, b.minv)),
+    )
 
     // Bounded for the reason ADR 0008 bounds the main query path: a viewAsPairs
     // query over a busy region resolves to many distinct mate chunks, and an
     // unbounded fan-out inflates every one of them at once. Same inline pool
     // shape as _fetchChunkFeatures — ADR 0009 measured extracting a shared
     // mapConcurrent helper at ~11% on the hot path, so it stays inline.
+    const limit = limitConcurrency(MAX_CONCURRENT_CHUNK_READS)
     const mateFeatLists = new Array<T[]>(mateChunks.length)
     let next = 0
     const readNext = async () => {
       while (next < mateChunks.length) {
         const ci = next++
-        const features = await this._cachedChunkFeatures(mateChunks[ci]!, opts)
+        const cells = await this._cachedChunkFeatures(
+          mateChunks[ci]!,
+          opts,
+          limit,
+        )
+        const features = cells.flat()
         const mateRecs: T[] = []
         for (let i = 0, l = features.length; i < l; i++) {
           const feature = features[i]!
@@ -888,7 +969,11 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     return mateFeatLists.flat()
   }
 
-  async _readChunkFeatures(chunk: Chunk, opts: BaseOpts) {
+  /** Read and parse a span of cells, one entry per cell. */
+  async _readChunkFeatures(
+    chunk: Chunk,
+    opts: BaseOpts,
+  ): Promise<ChunkEntry<T>[]> {
     // Don't forward onProgress to the inner read: getRecordsForRange already
     // reports progress at chunk granularity (downloadedBytes/totalBytes). If the
     // filehandle's own streaming onProgress also fired this callback it would
@@ -930,14 +1015,37 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       chunk,
       pool,
     )
-    let bytes = 0
+    let length = 0
     for (const segment of segments) {
-      bytes += segment.length
+      length += segment.length
     }
-    return {
-      features: this.readBamFeatures(segments, cpositions, dpositions, chunk),
-      bytes,
-    }
+    const entries = (chunk.cells ?? [chunk]).map(({ minv, maxv }) => {
+      const at = (v: OffsetCoords) =>
+        Math.min(length, joinedOffset(v, chunk, cpositions, dpositions))
+      const start = at(minv)
+      const end = at(maxv)
+      return { start, end, entry: { features: [] as T[], bytes: end - start } }
+    })
+    // A record goes to the cell it starts in and to none if it starts in a gap
+    // the span reads across, so a cell holds the same records whichever span
+    // fetched it.
+    let ci = 0
+    this.parseRecords(
+      segments,
+      cpositions,
+      dpositions,
+      chunk,
+      (record, joinedStart) => {
+        while (ci < entries.length && joinedStart >= entries[ci]!.end) {
+          ci++
+        }
+        const cell = entries[ci]
+        if (cell && joinedStart >= cell.start) {
+          cell.entry.features.push(record)
+        }
+      },
+    )
+    return entries.map(({ entry }) => entry)
   }
 
   // cpositions/dpositions are `ArrayLike`, not `number[]`, because the wasm
@@ -956,8 +1064,26 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     dpositions: ArrayLike<number>,
     chunk: Chunk,
   ) {
-    const segments = data instanceof Uint8Array ? [data] : data
-    const sink: T[] = []
+    const records: T[] = []
+    this.parseRecords(
+      data instanceof Uint8Array ? [data] : data,
+      cpositions,
+      dpositions,
+      chunk,
+      record => {
+        records.push(record)
+      },
+    )
+    return records
+  }
+
+  private parseRecords(
+    segments: Uint8Array[],
+    cpositions: ArrayLike<number>,
+    dpositions: ArrayLike<number>,
+    chunk: Chunk,
+    onRecord: (record: T, joinedStart: number) => void,
+  ) {
     const minData = chunk.minv.dataPosition
     const hasDpositions = dpositions.length > 0
     const hasCpositions = cpositions.length > 0
@@ -979,7 +1105,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
           pos++
         }
       }
-      sink.push(
+      onRecord(
         new this.RecordClass(
           ba,
           blockStart,
@@ -992,6 +1118,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
             : contentHash53(ba, blockStart, blockEnd),
           dataView,
         ),
+        joinedStart,
       )
     }
 
@@ -1030,7 +1157,6 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       }
       base += segment.length
     }
-    return sink
   }
 
   async hasRefSeq(seqName: string, opts?: BaseOpts) {

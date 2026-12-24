@@ -1,6 +1,11 @@
 import Chunk from './chunk.ts'
-import IndexFile, { memoizeByRefId } from './indexFile.ts'
-import { clampChunkEnds, minVirtualOffset, parsePseudoBin } from './util.ts'
+import IndexFile, { lazy, memoizeByRefId } from './indexFile.ts'
+import {
+  clampChunkEnds,
+  minVirtualOffset,
+  parsePseudoBin,
+  partitionCells,
+} from './util.ts'
 import { fromBytes } from './virtualOffset.ts'
 
 import type { ParsedIndexBase, RefIndex } from './indexFile.ts'
@@ -214,9 +219,11 @@ export default class BAI extends IndexFile<BaiParsed> {
       }
       fillLinearGaps(linearBlockPositions, linearDataPositions)
 
-      clampChunkEnds(Object.values(binIndex).flat(), linearBlockPositions)
+      const chunks = Object.values(binIndex).flat()
+      clampChunkEnds(chunks, linearBlockPositions)
       return {
         binIndex,
+        cells: lazy(() => partitionCells(chunks, linearBlockPositions)),
         linearBlockPositions,
         linearDataPositions,
         stats,

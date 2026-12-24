@@ -1,7 +1,12 @@
 import { SharedReadCache } from '@gmod/shared-read-cache'
 import QuickLRU from '@jbrowse/quick-lru'
 
-import { chunksLikelyRead, optimizeChunks } from './util.ts'
+import {
+  chunksLikelyRead,
+  coalesceCells,
+  optimizeChunks,
+  selectCells,
+} from './util.ts'
 import { compareOffsets } from './virtualOffset.ts'
 
 import type Chunk from './chunk.ts'
@@ -17,6 +22,8 @@ export interface Region {
 
 export interface RefIndex {
   binIndex: Record<number, Chunk[]>
+  /** see `partitionCells`; built on first use, since `lineCount` needs none */
+  cells: () => Chunk[]
   stats?: { lineCount: number }
 }
 
@@ -24,6 +31,11 @@ export interface ParsedIndexBase<R extends RefIndex = RefIndex> {
   firstDataLine: VirtualOffset | undefined
   refCount: number
   indices: (refId: number) => R | undefined
+}
+
+export function lazy<T>(build: () => T) {
+  let value: T | undefined
+  return () => (value ??= build())
 }
 
 // SYNC: ~/src/gmod/tabix-js/src/util.ts memoizeByRefId
@@ -192,16 +204,17 @@ export default abstract class IndexFile<
         }
       }
     }
-    const merged = optimizeChunks(chunks, this.getLowestChunk(ba, min))
+    // `past` drops cells, whose spans it cannot move, so it narrows the read
+    // without changing a cache key (ADR 0023). `lowest` only drops whole bin
+    // chunks: before 1.15 htslib left placed unmapped reads out of the linear
+    // index, so a cell below `lowest` can hold one (ADR 0024).
+    const lowest = this.getLowestChunk(ba, min)
     const past = maxOffset(binIndex, max, this.minShift, this.depth)
-    if (past) {
-      let n = merged.length
-      while (n > 0 && compareOffsets(merged[n - 1]!.minv, past) >= 0) {
-        n--
-      }
-      merged.length = n
-    }
-    return merged
+    return coalesceCells(
+      selectCells(ba.cells(), optimizeChunks(chunks, lowest)).filter(
+        cell => !past || compareOffsets(cell.minv, past) < 0,
+      ),
+    )
   }
 
   // SYNC: ~/src/gmod/tabix-js/src/indexFile.ts parse — same shape and the same

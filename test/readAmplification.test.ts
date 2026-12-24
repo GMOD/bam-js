@@ -47,7 +47,7 @@ describe('what a query reads', () => {
 
     const records = await file.getRecordsForRange(...REGION)
     expect(records).toHaveLength(108)
-    expect(bam.reads).toHaveLength(6)
+    expect(bam.reads).toHaveLength(3)
 
     // spread, not contiguous: chunk merging leaves gaps between the reads, and
     // closing those is what a byte-range cache underneath is for. the reads go

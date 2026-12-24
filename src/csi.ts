@@ -1,12 +1,13 @@
 import { unzip } from '@gmod/bgzf-filehandle'
 
 import Chunk from './chunk.ts'
-import IndexFile, { memoizeByRefId } from './indexFile.ts'
+import IndexFile, { lazy, memoizeByRefId } from './indexFile.ts'
 import {
   clampChunkEnds,
   minVirtualOffset,
   parseNameBytes,
   parsePseudoBin,
+  partitionCells,
 } from './util.ts'
 import { VirtualOffset, fromBytes } from './virtualOffset.ts'
 
@@ -183,9 +184,11 @@ export default class CSI extends IndexFile<CsiParsed> {
         }
       }
 
-      clampChunkEnds(Object.values(binIndex).flat())
+      const chunks = Object.values(binIndex).flat()
+      clampChunkEnds(chunks)
       return {
         binIndex,
+        cells: lazy(() => partitionCells(chunks)),
         loffsets,
         stats: pseudoBinStats,
       }

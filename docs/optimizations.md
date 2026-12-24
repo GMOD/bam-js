@@ -64,13 +64,16 @@ binning scheme, which is far more than a query reads. Before any I/O,
   while the merge declines to join them, which on `test/data/out.bam` had 5 of
   6551 records coming back duplicated.
 
-`blocksForRange` then drops every merged chunk that starts at or past `max_off`,
-computed from the binning index alone as in htslib's `hts_itr_query`, except
-that whole chunks are dropped rather than trimmed. The drop comes after the
-merge: dropping first made a pan read up to 79% more bytes than before
-([ADR 0023](../agent-docs/architecture-decision-records/0023-drop-merged-chunks-past-max-off.md)).
+`blocksForRange` then maps the merged chunks onto cells, a fixed partition of
+the file that the chunk cache is keyed on, so a pan reads only cells it has not
+seen
+([ADR 0024](../agent-docs/architecture-decision-records/0024-the-chunk-cache-holds-cells-and-a-query-fetches-spans-of-them.md)).
+It drops the cells that start at or past `max_off`, computed from the binning
+index alone as in htslib's `hts_itr_query`
+([ADR 0023](../agent-docs/architecture-decision-records/0023-drop-merged-chunks-past-max-off.md)),
+and joins the rest into one request per run.
 
-`clampChunkEnds` then pulls each chunk's end down to the next known BGZF block
+`clampChunkEnds` pulls each chunk's end down to the next known BGZF block
 boundary rather than over-reading a full maximum-size block. The clamp gives
 smaller fetches and a smaller `estimatedBytesForRegions`, with no extra I/O.
 
@@ -240,7 +243,7 @@ The cache holds parsed chunks and bounds itself by decompressed bytes rather
 than entry count, because a record is a view into its chunk's buffer and one
 entry keeps the whole buffer alive. [caching.md](caching.md) covers sizing, the
 idle sweep, the shared budget, and
-[the one waste we measured and have not fixed](caching.md#a-hit-needs-the-same-chunk-span-not-just-the-same-bytes).
+[why a cached cell is smaller than a fetch](caching.md#the-cache-unit-is-smaller-than-the-fetch-unit).
 
 ## Decompression
 

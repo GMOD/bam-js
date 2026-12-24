@@ -1,9 +1,9 @@
 import { LocalFile, RemoteFile } from 'generic-filehandle2'
 
 import Chunk from './chunk.ts'
-import { VirtualOffset } from './virtualOffset.ts'
+import { VirtualOffset, compareOffsets } from './virtualOffset.ts'
 
-import type { OffsetCoords } from './virtualOffset.ts'
+import type { Offset, OffsetCoords } from './virtualOffset.ts'
 import type { GenericFilehandle } from 'generic-filehandle2'
 
 /** 'BAM\1' read as a little-endian int32 */
@@ -99,6 +99,34 @@ export { throwIfAborted } from '@gmod/shared-read-cache'
 // (ADR 0010) — which is what `chunksLikelyRead` below is built on.
 export const MAX_CONCURRENT_CHUNK_READS = 6
 
+/** Runs at most `max` of the tasks it is given at once, the rest in order. */
+export type Limiter = <R>(task: () => Promise<R>) => Promise<R>
+
+export function limitConcurrency(max: number): Limiter {
+  let running = 0
+  const waiting: (() => void)[] = []
+  return async task => {
+    if (running < max) {
+      running++
+    } else {
+      // whoever finishes hands over its slot, so `running` does not change
+      await new Promise<void>(resolve => {
+        waiting.push(resolve)
+      })
+    }
+    try {
+      return await task()
+    } finally {
+      const next = waiting.shift()
+      if (next) {
+        next()
+      } else {
+        running--
+      }
+    }
+  }
+}
+
 /**
  * The prefix of `chunks` a query is expected to actually read, for callers that
  * want to forecast a query's cost without running it.
@@ -159,6 +187,15 @@ export function chunksLikelyRead(
   return n === 0 || n >= chunks.length
     ? chunks
     : chunks.slice(0, Math.max(n, MAX_CONCURRENT_CHUNK_READS))
+}
+
+// Whether `chunk` joins the span minBlock..maxBlock before it: a small gap
+// between them, and a bounded combined size.
+function isMergeable(minBlock: number, maxBlock: number, chunk: Chunk) {
+  return (
+    chunk.minv.blockPosition - maxBlock < 65000 &&
+    chunk.maxv.blockPosition - minBlock < 5000000
+  )
 }
 
 /**
@@ -224,10 +261,7 @@ export function optimizeChunks(chunks: Chunk[], lowest?: OffsetCoords) {
     // small chunk pays its own tail padding where a merged one amortizes it.
     // Raising the gap is worse too, partly because it blunts the early stop in
     // _fetchChunkFeatures. Records are identical either way; only the I/O moves.
-    if (
-      chunkMinBlock - lastMaxBlock < 65000 &&
-      chunkMaxBlock - lastMinBlock < 5000000
-    ) {
+    if (isMergeable(lastMinBlock, lastMaxBlock, chunk)) {
       const lastChunk = mergedChunks[mergedChunks.length - 1]!
       const cmp =
         chunkMaxBlock - lastMaxBlock ||
@@ -292,6 +326,137 @@ function makeDisjoint(chunks: Chunk[]) {
     }
   }
   return out
+}
+
+/**
+ * How far a cell grows, in compressed bytes, before the partition starts the
+ * next. Small, because a query reads every cell it touches whole: at 1MB a cold
+ * 5kb window on a 30x BAM read 3.4x the bytes it does at this size (ADR 0024).
+ */
+export const MAX_CELL_BYTES = 125_000
+
+/**
+ * Partition everything a reference's bins hold into cells: disjoint spans, in
+ * file order, that depend on the index alone. They are what the chunk cache is
+ * keyed on, so two queries over the same bytes agree on the key.
+ *
+ * Every chunk's start and end is a cut, and neighbouring pieces then join up to
+ * {@link MAX_CELL_BYTES}. Cutting at both matters because chunks of different
+ * bins overlap: trimming one of the pair to the other's end instead makes a
+ * query for a small chunk read the multi-megabyte one it overlaps.
+ *
+ * Both ends of a chunk are record boundaries, so no record straddles a cut.
+ * `extraBoundaries` is `clampChunkEnds`'s.
+ */
+export function partitionCells(
+  chunks: Chunk[],
+  extraBoundaries: ArrayLike<number> = [],
+) {
+  const sorted = [...chunks].sort((a, b) => compareOffsets(a.minv, b.minv))
+  const cuts = chunks.flatMap(c => [c.minv, c.maxv]).sort(compareOffsets)
+  const cells: Chunk[] = []
+  let next = 0
+  let reach: Offset | undefined
+  for (let i = 1; i < cuts.length; i++) {
+    const minv = cuts[i - 1]!
+    const maxv = cuts[i]!
+    if (compareOffsets(minv, maxv) === 0) {
+      continue
+    }
+    while (
+      next < sorted.length &&
+      compareOffsets(sorted[next]!.minv, minv) <= 0
+    ) {
+      const end = sorted[next]!.maxv
+      if (!reach || compareOffsets(end, reach) > 0) {
+        reach = end
+      }
+      next++
+    }
+    // between two chunks, where the index says there is nothing to read
+    if (!reach || compareOffsets(reach, maxv) < 0) {
+      continue
+    }
+    const last = cells.at(-1)
+    if (
+      last &&
+      compareOffsets(last.maxv, minv) === 0 &&
+      maxv.blockPosition - last.minv.blockPosition < MAX_CELL_BYTES
+    ) {
+      last.maxv = maxv
+      last.endPosition = maxv.blockPosition + (1 << 16)
+    } else {
+      cells.push(new Chunk(minv, maxv, 0))
+    }
+  }
+  const boundaries = Array.from(extraBoundaries)
+  for (const cut of cuts) {
+    boundaries.push(cut.blockPosition)
+  }
+  clampChunkEnds(cells, boundaries)
+  return cells
+}
+
+/**
+ * The cells overlapping any of `spans`. Both are disjoint and in file order,
+ * and so is the result.
+ */
+export function selectCells(cells: Chunk[], spans: Chunk[]) {
+  const out: Chunk[] = []
+  let i = 0
+  for (const { minv, maxv } of spans) {
+    let hi = cells.length
+    while (i < hi) {
+      const mid = (i + hi) >>> 1
+      if (compareOffsets(cells[mid]!.maxv, minv) > 0) {
+        hi = mid
+      } else {
+        i = mid + 1
+      }
+    }
+    while (i < cells.length && compareOffsets(cells[i]!.minv, maxv) < 0) {
+      out.push(cells[i]!)
+      i++
+    }
+  }
+  return out
+}
+
+/**
+ * Join cells into the spans to fetch, under `optimizeChunks`'s limits: one
+ * request per span however many cells it holds. `cells` must be disjoint and in
+ * file order.
+ */
+export function coalesceCells(cells: Chunk[]) {
+  const spans: Chunk[] = []
+  let members: Chunk[] = []
+  const flush = () => {
+    const first = members[0]
+    if (first) {
+      const last = members[members.length - 1]!
+      const span = new Chunk(first.minv, last.maxv, first.bin, last.endPosition)
+      span.cells = members
+      spans.push(span)
+    }
+  }
+  for (const cell of cells) {
+    const first = members[0]
+    if (
+      first &&
+      isMergeable(
+        first.minv.blockPosition,
+        members[members.length - 1]!.maxv.blockPosition,
+        cell,
+      )
+    ) {
+      members.push(cell)
+    } else {
+      flush()
+      members = [cell]
+    }
+  }
+  flush()
+  return spans
 }
 
 // The pseudo-bin's mapped-record count, a little-endian uint64. Read as two

@@ -1,10 +1,11 @@
 # ADR 0019 — The chunk cache key slides as a query pans
 
-Status: **Parked, but the two costs that parked it now have an answer.** A
-canonical partition (see "A key that does not slide" below) has fewer cache
-entries than the merged key that ships today and fills one entry per fetch, so
-`@gmod/shared-read-cache` needs no change and the fix stays in this repo. Nobody
-has built the canonical key, and one measured regression is the open question.
+Status: **Superseded by
+[ADR 0024](0024-the-chunk-cache-holds-cells-and-a-query-fetches-spans-of-them.md)**,
+which keys the cache on a small-celled canonical partition and fetches runs of
+cells together. The canonical figures below overcount: the simulation charged a
+query for neighbours that only share its boundary block, which is all of the
+1000x.shortread regression, and it measured no cold query.
 
 This ADR records what the waste is, what fixing it is worth and what fixing it
 costs, so the next person starts from the numbers.

@@ -4,6 +4,9 @@ Status: Accepted, implemented. This ADR changes what ADR 0010's early stop and
 ADR 0017's byte forecast still have to do, and both ADRs have a note pointing
 here.
 
+> **Since ADR 0024** the cache key does not depend on the query, so the drop
+> applies to individual cells, and "Why after the merge" below no longer holds.
+
 ## Context
 
 `blocksForRange` bounded a query's chunks from below only, with the linear

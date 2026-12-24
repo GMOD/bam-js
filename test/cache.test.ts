@@ -8,9 +8,12 @@ import {
   DEFAULT_MAX_CACHE_BYTES,
   HtsgetFile,
 } from '../src/index.ts'
-import { MAX_CONCURRENT_CHUNK_READS } from '../src/util.ts'
+import BamRecord from '../src/record.ts'
+import { MAX_CONCURRENT_CHUNK_READS, coalesceCells } from '../src/util.ts'
+import { compareOffsets } from '../src/virtualOffset.ts'
 import { QUERY_END, syntheticQuery } from './lib/syntheticQuery.ts'
 
+import type Chunk from '../src/chunk.ts'
 import type {
   BufferEncoding,
   FilehandleOptions,
@@ -75,14 +78,16 @@ test('repeated queries over the same region hit the cache', async () => {
   expect(bam.chunkFeatureCache.totalSize).toBe(bytesAfterFirst)
 })
 
-// Counts how many times a chunk is actually read+decompressed, by wrapping the
-// one method every cache miss goes through.
+// Counts how many spans are actually read+decompressed, and the cells they
+// held, by wrapping the one method every cache miss goes through.
 function countChunkReads(bam: BamFile) {
-  const stats = { reads: 0 }
+  const stats = { reads: 0, cells: 0 }
   const inner = bam._readChunkFeatures.bind(bam)
   bam._readChunkFeatures = async (chunk, opts) => {
     stats.reads++
-    return inner(chunk, opts)
+    const entries = await inner(chunk, opts)
+    stats.cells += entries.length
+    return entries
   }
   return stats
 }
@@ -105,7 +110,7 @@ test('a multi-chunk query keeps every chunk it parsed', async () => {
   // property under test. Not necessarily every chunk blocksForRange returned:
   // the query stops once a chunk proves it lies past the range.
   expect(stats.reads).toBeGreaterThan(1)
-  expect(bam.chunkFeatureCache.size).toBe(stats.reads)
+  expect(bam.chunkFeatureCache.size).toBe(stats.cells)
 })
 
 // Chunks are file-ordered and the BAM is coordinate-sorted, so the first chunk
@@ -159,16 +164,72 @@ test('an early-stopped query returns the same records as a wide one', async () =
 
 // Panning is the dominant access pattern in a genome browser, and consecutive
 // windows resolve to the same chunks until the bin set changes.
-test('panning within the same chunks re-uses parsed records', async () => {
+test('panning re-uses parsed records and reads only what is new', async () => {
   const bam = new BamFile({ bamPath: 'test/data/chr22_nanopore_subset.bam' })
   await bam.getHeader()
+  const stats = countChunkReads(bam)
 
-  await bam.getRecordsForRange('22', 16_450_000, 16_490_000)
-  const bytesAfterFirst = bam.chunkFeatureCache.totalSize
+  const first = await bam.getRecordsForRange('22', 16_450_000, 16_490_000)
+  const cellsAfterFirst = stats.cells
   const panned = await bam.getRecordsForRange('22', 16_460_000, 16_500_000)
 
-  expect(panned.length).toBeGreaterThan(0)
-  expect(bam.chunkFeatureCache.totalSize).toBe(bytesAfterFirst)
+  const held = new Map(first.map(r => [r.fileOffset, r]))
+  const shared = panned.filter(r => held.has(r.fileOffset))
+  expect(shared.length).toBeGreaterThan(0)
+  expect(shared.every(r => held.get(r.fileOffset) === r)).toBe(true)
+  // the step is a quarter of the window, so most cells are already held
+  expect(stats.cells - cellsAfterFirst).toBeLessThan(cellsAfterFirst / 2)
+})
+
+// The key used to be the merged chunk's span, which slides with the query, so a
+// pan inflated the same bytes under several keys (ADR 0019, ADR 0024).
+test('a pan never parses the same bytes twice', async () => {
+  const bam = new BamFile({ bamPath: 'test/data/volvox-sorted.bam' })
+  await bam.getHeader()
+  const parsed: Chunk[] = []
+  const inner = bam._readChunkFeatures.bind(bam)
+  bam._readChunkFeatures = async (chunk, opts) => {
+    parsed.push(...chunk.cells!)
+    return inner(chunk, opts)
+  }
+  for (let i = 0; i < 12; i++) {
+    await bam.getRecordsForRange('ctgA', i * 2500, i * 2500 + 10_000)
+  }
+  expect(parsed.length).toBeGreaterThan(1)
+  // no overlap, rather than no repeated key: the sliding key gave the same
+  // bytes a different key each time
+  parsed.sort((a, b) => compareOffsets(a.minv, b.minv))
+  for (const [i, cell] of parsed.slice(1).entries()) {
+    expect(compareOffsets(parsed[i]!.maxv, cell.minv)).toBeLessThanOrEqual(0)
+  }
+})
+
+// A cell is shared by every query over it, so what it holds cannot depend on
+// which other cells it was fetched with.
+test('a cell holds the same records whichever span fetched it', async () => {
+  const bam = new BamFile({ bamPath: 'test/data/out.bam' })
+  await bam.getHeader()
+  const spans = await bam.blocksForRange('1', 0, 2 ** 29)
+  const cells = spans.flatMap(s => s.cells!)
+  expect(cells.length).toBeGreaterThan(10)
+
+  const together = await Promise.all(
+    spans.map(s => bam._readChunkFeatures(s, {})),
+  )
+  const alone = await Promise.all(cells.map(c => bam._readChunkFeatures(c, {})))
+  const ids = (entries: { features: { fileOffset: number }[] }[]) =>
+    entries.map(e => e.features.map(r => r.fileOffset))
+  expect(ids(alone.flat())).toEqual(ids(together.flat()))
+  expect(alone.flat().map(e => e.bytes)).toEqual(
+    together.flat().map(e => e.bytes),
+  )
+
+  // every other cell, so each span reads across gaps it must not keep
+  const odd = coalesceCells(cells.filter((_, i) => i % 2 === 1))
+  const gappy = await Promise.all(odd.map(s => bam._readChunkFeatures(s, {})))
+  expect(ids(gappy.flat())).toEqual(
+    ids(alone.flat().filter((_, i) => i % 2 === 1)),
+  )
 })
 
 // A genome browser renders a row of adjacent blocks concurrently, and those
@@ -193,8 +254,8 @@ test('concurrent queries over the same chunk decompress it once', async () => {
   )
 
   expect(results.some(r => r.length > 0)).toBe(true)
-  // one read per distinct chunk, not one per query
-  expect(stats.reads).toBe(bam.chunkFeatureCache.size)
+  // each cell parsed once, not once per query
+  expect(stats.cells).toBe(bam.chunkFeatureCache.size)
 })
 
 // The same chunk requested concurrently must hand back the identical parsed
@@ -209,7 +270,7 @@ test('concurrent queries share one set of record objects', async () => {
     bam.getRecordsForRange('ctgA', 1, 5000),
   ])
 
-  expect(stats.reads).toBe(bam.chunkFeatureCache.size)
+  expect(stats.cells).toBe(bam.chunkFeatureCache.size)
   expect(a.length).toBeGreaterThan(0)
   expect(b[0]).toBe(a[0])
 })
@@ -491,15 +552,18 @@ test('a query does not join a read every waiter has abandoned', async () => {
 // cancellation. `LocalFile.read(length, position)` takes no options argument at
 // all, so it cannot honour a signal and every read under it does exactly this.
 test('an abandoned chunk is not inflated or decoded', async () => {
-  const bam = new BamFile({ bamPath: 'test/data/out.bam' })
-  await bam.getHeader()
-
   let decodes = 0
-  const innerDecode = bam.readBamFeatures.bind(bam)
-  bam.readBamFeatures = (ba, cpositions, dpositions, chunk) => {
-    decodes++
-    return innerDecode(ba, cpositions, dpositions, chunk)
+  class CountedRecord extends BamRecord {
+    constructor(...args: ConstructorParameters<typeof BamRecord>) {
+      super(...args)
+      decodes++
+    }
   }
+  const bam = new BamFile({
+    bamPath: 'test/data/out.bam',
+    recordClass: CountedRecord,
+  })
+  await bam.getHeader()
 
   let reading!: () => void
   const firstRead = new Promise<void>(resolve => {
@@ -1040,4 +1104,41 @@ test('the header read starts beside a parked index read, and cancels it', async 
   bai.open()
   await expect(bam.getHeader()).resolves.toBeDefined()
   expect(bai.reads).toBe(2)
+})
+
+// A chunk with cached cells inside it goes out as one request per gap, so
+// bounding the chunks alone let one query start 77 reads at once (ADR 0008).
+test('a query over a patchy cache keeps to the request limit', async () => {
+  const bam = new BamFile({ bamPath: 'test/data/out.bam' })
+  await bam.getHeader()
+  const chunks = await bam.blocksForRange('1', 0, 2 ** 29)
+  const cells = chunks.flatMap(chunk => chunk.cells!)
+  await Promise.all(
+    cells
+      .filter((_, i) => i % 2 === 0)
+      .map(cell =>
+        bam.chunkFeatureCache.get(cell, undefined, async () => ({
+          features: [],
+          bytes: 0,
+        })),
+      ),
+  )
+
+  let inFlight = 0
+  let most = 0
+  let reads = 0
+  const inner = bam.bam.read.bind(bam.bam)
+  bam.bam.read = async (length: number, position: number) => {
+    reads++
+    most = Math.max(most, ++inFlight)
+    await tick()
+    try {
+      return await inner(length, position)
+    } finally {
+      inFlight--
+    }
+  }
+  await bam.getRecordsForRange('1', 0, 2 ** 29)
+  expect(reads).toBeGreaterThan(MAX_CONCURRENT_CHUNK_READS)
+  expect(most).toBe(MAX_CONCURRENT_CHUNK_READS)
 })

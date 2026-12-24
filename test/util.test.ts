@@ -4,11 +4,16 @@ import Chunk from '../src/chunk.ts'
 import {
   MAX_CONCURRENT_CHUNK_READS,
   appendInRange,
+  MAX_CELL_BYTES,
   chunksLikelyRead,
+  coalesceCells,
   clampChunkEnds,
   contentHash53,
+  limitConcurrency,
   minVirtualOffset,
   optimizeChunks,
+  partitionCells,
+  selectCells,
   parseRefSeqs,
 } from '../src/util.ts'
 import { VirtualOffset } from '../src/virtualOffset.ts'
@@ -329,4 +334,70 @@ test('contentHash53 separates a crc32 collision and stays a safe integer', () =>
   expect(contentHash53(a, 0, a.length)).not.toBe(contentHash53(b, 0, b.length))
   expect(Number.isSafeInteger(contentHash53(a, 0, a.length))).toBe(true)
   expect(contentHash53(a, 0, a.length)).toBe(contentHash53(a, 0, a.length))
+})
+
+function span(c: Chunk) {
+  return `${c.minv.blockPosition}:${c.minv.dataPosition}-${c.maxv.blockPosition}:${c.maxv.dataPosition}`
+}
+
+test('partitionCells isolates the overlap of two chunks', () => {
+  const big = new Chunk(
+    new VirtualOffset(0, 0),
+    new VirtualOffset(6_000_000, 500),
+    1,
+  )
+  const small = new Chunk(
+    new VirtualOffset(6_000_000, 200),
+    new VirtualOffset(6_010_000, 0),
+    2,
+  )
+  const cells = partitionCells([small, big])
+  expect(cells.map(span)).toEqual(['0:0-6000000:200', '6000000:200-6010000:0'])
+  // the small chunk does not drag in the 6MB one it overlaps
+  expect(selectCells(cells, [small]).map(span)).toEqual([
+    '6000000:200-6010000:0',
+  ])
+})
+
+test('partitionCells leaves out what no chunk covers, and covers the rest', () => {
+  const cells = partitionCells([chunk(0, 100), chunk(5000, 5100)])
+  expect(cells.map(span)).toEqual(['0:0-100:0', '5000:0-5100:0'])
+  expect(coalesceCells(cells)).toHaveLength(1)
+  expect(partitionCells([])).toEqual([])
+})
+
+test('partitionCells joins neighbours up to the cell size', () => {
+  const step = MAX_CELL_BYTES / 5
+  const cells = partitionCells(
+    Array.from({ length: 20 }, (_, i) => chunk(i * step, (i + 1) * step)),
+  )
+  expect(cells).toHaveLength(5)
+  for (const [i, c] of cells.slice(1).entries()) {
+    expect(c.minv).toEqual(cells[i]!.maxv)
+  }
+})
+
+test('selectCells returns a cell two spans share once', () => {
+  const cells = partitionCells([chunk(0, 1000)])
+  expect(selectCells(cells, [chunk(0, 400), chunk(500, 900)])).toEqual(cells)
+})
+
+test('limitConcurrency frees the slot of a task that throws', async () => {
+  const limit = limitConcurrency(1)
+  const order: number[] = []
+  const results = await Promise.allSettled([
+    limit(async () => {
+      order.push(0)
+      throw new Error('no')
+    }),
+    limit(async () => order.push(1)),
+    limit(async () => order.push(2)),
+  ])
+  expect(order).toEqual([0, 1, 2])
+  expect(results.map(r => r.status)).toEqual([
+    'rejected',
+    'fulfilled',
+    'fulfilled',
+  ])
+  expect(await limit(async () => 'free')).toBe('free')
 })

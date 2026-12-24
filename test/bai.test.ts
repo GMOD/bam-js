@@ -1003,3 +1003,59 @@ test('a query start past what BAI can address returns nothing, quietly', async (
     expect(ret).toEqual([])
   }
 })
+
+/** a one-reference .bai, its offsets given as [blockPosition, dataPosition] */
+function buildBai(
+  bins: Record<number, [number, number][][]>,
+  linear: [number, number][],
+) {
+  const words: number[] = [0x01494142, 1, Object.keys(bins).length]
+  const pushOffset = ([block, data]: [number, number]) => {
+    words.push(((block & 0xffff) << 16) | data, Math.floor(block / 0x10000))
+  }
+  for (const [bin, chunks] of Object.entries(bins)) {
+    words.push(+bin, chunks.length)
+    chunks.flat().forEach(pushOffset)
+  }
+  words.push(linear.length)
+  linear.forEach(pushOffset)
+  return new Uint8Array(Int32Array.from(words).buffer)
+}
+
+// Before 1.15, htslib left placed unmapped reads out of the linear index, so an
+// unmapped read sorted ahead of its mate sits below the offset the index gives
+// for their window. The mate's bin starting there puts a cell cut between them.
+test('a read below the linear index is kept with its bin chunk', async () => {
+  const unmapped: [number, number] = [1000, 0]
+  const mate: [number, number] = [1000, 500]
+  const end: [number, number] = [400_000, 0]
+  const bytes = buildBai({ 4681: [[unmapped, end]], 585: [[mate, end]] }, [
+    mate,
+  ])
+  const filehandle = new LocalFile('unused')
+  filehandle.readFile = (async () => bytes) as typeof filehandle.readFile
+  const [chunk] = await new BAI({ filehandle }).blocksForRange(0, 0, 1)
+  expect(chunk!.minv).toMatchObject({ blockPosition: 1000, dataPosition: 0 })
+  expect(chunk!.cells).toHaveLength(2)
+})
+
+// The index keeps the last few references it parsed, so mates looked up in file
+// order would evict and re-parse them once per mate.
+test('mates are looked up one reference at a time', async () => {
+  const bam = new BamFile({ bamPath: 'test/data/volvox-sorted.bam' })
+  await bam.getHeader()
+  const lookup = vi.spyOn(bam.index!, 'blocksForRange').mockResolvedValue([])
+  const records = Array.from({ length: 24 }, (_, i) => ({
+    name: `r${i}`,
+    fileOffset: i,
+    start: 0,
+    next_refid: i % 8,
+    next_pos: 0,
+  }))
+  await bam.fetchPairs(0, records as unknown as BamRecord[], {
+    pairAcrossChr: true,
+  })
+  const refIds = lookup.mock.calls.map(([refId]) => refId)
+  expect(refIds).toHaveLength(24)
+  expect(refIds.filter((id, i) => id !== refIds[i - 1])).toHaveLength(8)
+})

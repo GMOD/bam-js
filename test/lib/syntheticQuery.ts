@@ -48,11 +48,13 @@ export async function syntheticQuery(bam: BamFile, head: number, tail: number) {
     const i = chunk.bin
     const base = i < head ? i * 100 : QUERY_END + (i - head + 1) * 100
     await Promise.resolve()
-    return {
-      features: Array.from({ length: 3 }, (_, k) =>
-        placedRecord(chrId, base + k),
-      ),
-      bytes: 100,
-    }
+    return [
+      {
+        features: Array.from({ length: 3 }, (_, k) =>
+          placedRecord(chrId, base + k),
+        ),
+        bytes: 100,
+      },
+    ]
   })
 }
