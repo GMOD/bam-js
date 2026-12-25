@@ -197,6 +197,8 @@ export default abstract class IndexFile<
     if (min < 0) {
       min = 0
     }
+    // the bin arithmetic takes the last base as max - 1
+    max = Math.ceil(max)
     const indexData = await this.parse(opts)
     const ba = indexData.indices(refId)
     if (!ba) {

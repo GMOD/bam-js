@@ -1041,6 +1041,20 @@ test('a read below the linear index is kept with its bin chunk', async () => {
   expect(chunk!.cells).toHaveLength(2)
 })
 
+test('a fractional query end reaches the bin holding its last base', async () => {
+  const chunk: [number, number][] = [
+    [1000, 0],
+    [2000, 0],
+  ]
+  const bytes = buildBai({ 4682: [chunk] }, [[0, 0], chunk[0]!])
+  const filehandle = new LocalFile('unused')
+  filehandle.readFile = (async () => bytes) as typeof filehandle.readFile
+  const bai = new BAI({ filehandle })
+  // bin 4682 starts at 16384, and 16384.5 is past its first base's start
+  expect(await bai.blocksForRange(0, 16_000, 16_384.5)).toHaveLength(1)
+  expect(await bai.blocksForRange(0, 16_000, 16_384)).toHaveLength(0)
+})
+
 // @gmod/bcf reads and caches the chunks the index returns, so a cell's rounding
 // up to its neighbours would only cost it bytes.
 test('the index answers in its own chunks unless asked for cells', async () => {
