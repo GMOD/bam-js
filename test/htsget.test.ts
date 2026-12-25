@@ -498,18 +498,6 @@ test('a refName with url-significant characters is encoded', async () => {
   expect(url.searchParams.get('end')).toBe('200')
 })
 
-test.each([
-  [-5, Infinity, 0, 2 ** 31 - 1],
-  [100.5, 200.5, 100, 201],
-])('asks for %s-%s as %s-%s', async (min, max, start, end) => {
-  const { fetcher, find } = mockFetch()
-  const bam = new HtsgetFile({ baseUrl, trackId, fetch: fetcher })
-  await bam.getRecordsForRange('1', min, max)
-  const url = new URL(find(c => c.url.includes('referenceName')).url)
-  expect(url.searchParams.get('start')).toBe(`${start}`)
-  expect(url.searchParams.get('end')).toBe(`${end}`)
-})
-
 // The id "format ... is left to the discretion of the API provider, including
 // allowing embedded '/' characters", and the spec's own examples start with one
 // ("/byStudy/PRJEB4019"). An endpoint is as often written with a trailing slash

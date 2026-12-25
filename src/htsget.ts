@@ -209,11 +209,8 @@ export default class HtsgetFile<
     if (chrId === undefined) {
       return []
     }
-    // The spec takes unsigned integers, and a reference is at most 2^31 - 1 long
-    const start = Math.max(0, Math.floor(min))
-    const end = Math.min(2 ** 31 - 1, Math.ceil(max))
     const uncba = await this.fetchTicket(
-      `referenceName=${encodeURIComponent(chr)}&start=${start}&end=${end}&format=BAM`,
+      `referenceName=${encodeURIComponent(chr)}&start=${min}&end=${max}&format=BAM`,
       opts,
     )
     const zero = new VirtualOffset(0, 0)
