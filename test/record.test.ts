@@ -329,6 +329,20 @@ test('an unknown B tag subtype stops the walk instead of desyncing it', () => {
   errors.mockRestore()
 })
 
+test('a double tag is read, and the tags after it', () => {
+  const makeRecord = () => {
+    const buf = new Uint8Array(38 + 11 + 4)
+    const dv = new DataView(buf.buffer)
+    dv.setInt32(12, 2, true) // l_read_name
+    buf.set([0x58, 0x44, 0x64], 38) // XD:d
+    dv.setFloat64(41, 1.1, true)
+    buf.set([0x58, 0x41, 0x43, 7], 49) // XA:C
+    return new BamRecord(buf, 0, buf.length - 1, 0, dv)
+  }
+  expect({ ...makeRecord().tags }).toEqual({ XD: 1.1, XA: 7 })
+  expect(makeRecord().getTag('XA')).toBe(7)
+})
+
 const M = 0
 const D = 2
 const N = 3

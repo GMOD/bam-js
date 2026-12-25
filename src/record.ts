@@ -337,6 +337,8 @@ function tagValueEnd(
       // 'f'
       return p + 4
     }
+    case 0x64: // 'd', a double, which is not in the spec but which htslib reads
+      return p + 8
     case 0x5a: // 'Z'
     case 0x48: {
       // 'H'
@@ -397,6 +399,8 @@ function decodeTagValue(
       return dataView.getUint16(p, true)
     case 0x66: // 'f'
       return dataView.getFloat32(p, true)
+    case 0x64: // 'd'
+      return dataView.getFloat64(p, true)
     case 0x5a: // 'Z'
     case 0x48: // 'H'
       return raw ? ba.subarray(p, end - 1) : decodeTagString(ba, p, end - 1)
