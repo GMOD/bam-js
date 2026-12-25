@@ -47,16 +47,15 @@ test('a read is dropped once the query starts at its exclusive end', async () =>
 // way htslib's bam_endpos() reports one base rather than zero for it. Guards
 // against fixing the edge above by making `end > min` unconditional.
 test('a zero-length placement is found at its own base', async () => {
-  const bam = new BamFile({ bamPath: 'test/data/volvox-sorted.bam' })
-  await bam.getHeader()
-  const all = await bam.getRecordsForRange('ctgA', 0, 100_000)
-  const empty = all.find(r => r.end === r.start)
-  if (!empty) {
-    return // this file has none; the invariant is exercised by unmapped-mate data
-  }
-  expect(
-    (await bam.getRecordsForRange('ctgA', empty.start, empty.start + 1)).some(
-      r => r.name === empty.name && r.start === empty.start,
-    ),
-  ).toBe(true)
+  const bam = new BamFile({ bamPath: 'test/data/paired.bam' })
+  const all = await bam.getRecordsForRange('20', 0, 100_000)
+  const empty = all.find(r => r.length_on_ref === 0)!
+  const has = (records: (typeof empty)[]) =>
+    records.some(r => r.fileOffset === empty.fileOffset)
+  const { start } = empty
+  expect(has(await bam.getRecordsForRange('20', start, start + 1))).toBe(true)
+  expect(has(await bam.getRecordsForRange('20', start - 1, start))).toBe(false)
+  expect(has(await bam.getRecordsForRange('20', start + 1, start + 2))).toBe(
+    false,
+  )
 })
