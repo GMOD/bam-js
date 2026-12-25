@@ -262,6 +262,71 @@ test('reads a ticket whose single block includes the header', async () => {
   expect(await viaHtsget.getHeaderText()).toBe(await direct.getHeaderText())
 })
 
+// The spec has the client join the data blocks before reading them, and calls
+// each a "partial blob"
+test('reads a ticket whose urls split the file inside BGZF blocks', async () => {
+  const path = 'test/data/volvox-sorted.bam'
+  const file = fs.readFileSync(path)
+  const cuts = [0, 10, 100_000, 100_005, file.length - 5, file.length]
+  const names = cuts.slice(1).map(end => `part-${end}`)
+  stubBlocks(
+    Object.fromEntries(
+      names.map((name, i) => [name, file.subarray(cuts[i], cuts[i + 1])]),
+    ),
+  )
+  const viaHtsget = new HtsgetFile({
+    baseUrl,
+    trackId,
+    fetch: async () =>
+      Response.json({ htsget: { urls: names.map(url => ({ url })) } }),
+  })
+  const records = await viaHtsget.getRecordsForRange('ctgA', 0, 50_001)
+  const expected = await new BamFile({ bamPath: path }).getRecordsForRange(
+    'ctgA',
+    0,
+    50_001,
+  )
+  expect(records.map(r => `${r.name}/${r.start}/${r.end}`)).toEqual(
+    expected.map(r => `${r.name}/${r.start}/${r.end}`),
+  )
+})
+
+type Bytes = Uint8Array<ArrayBuffer>
+
+// volvox-sorted.bam has whole blocks up to byte 97917, and 98500 is inside the
+// block that starts there
+test.each<[string, (file: Bytes) => (Bytes | string)[], string | number]>([
+  [
+    'an error page after whole blocks is an error',
+    file => [file.subarray(0, 97_917), '<html>busy</html>'],
+    'not a valid bgzf',
+  ],
+  [
+    'an error page after a cut block is an error',
+    file => [file.subarray(0, 98_500), '<html>busy</html>'],
+    'not a valid bgzf',
+  ],
+  [
+    'a url that runs past its last block loses nothing',
+    file => [file.subarray(0, 98_500), file.subarray(97_917)],
+    9596,
+  ],
+])('%s', async (_, split, expected) => {
+  const parts = split(fs.readFileSync('test/data/volvox-sorted.bam'))
+  stubBlocks(Object.fromEntries(parts.map((part, i) => [`part-${i}`, part])))
+  const records = new HtsgetFile({
+    baseUrl,
+    trackId,
+    fetch: async () =>
+      Response.json({
+        htsget: { urls: parts.map((_part, i) => ({ url: `part-${i}` })) },
+      }),
+  }).getRecordsForRange('ctgA', 0, 50_001)
+  await (typeof expected === 'string'
+    ? expect(records).rejects.toThrow(expected)
+    : expect(records).resolves.toHaveLength(expected))
+})
+
 test('surfaces the htsget error type on a failed ticket request', async () => {
   const { fetcher } = mockFetch({
     error: {

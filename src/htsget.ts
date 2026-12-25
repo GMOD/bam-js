@@ -1,4 +1,4 @@
-import { unzip } from '@gmod/bgzf-filehandle'
+import { scanBgzfBlocks, unzip } from '@gmod/bgzf-filehandle'
 
 import BamFile from './bamFile.ts'
 import Chunk from './chunk.ts'
@@ -111,11 +111,20 @@ async function fetchChunk({ url, headers }: HtsgetChunk, opts?: RequestInit) {
   return new Uint8Array(await res.arrayBuffer())
 }
 
+/**
+ * A server may cut the file into urls at any byte, so the data is joined before
+ * it is inflated. That is safe only where whole BGZF blocks cover all of it:
+ * `unzip` stops quietly at anything else, which would hide an error page sent
+ * with a 200, or a url whose range runs past its last block. Those are inflated
+ * url by url, so that each one has to start with a block.
+ */
 async function fetchAndConcat(arr: HtsgetChunk[], opts?: RequestInit) {
-  // Pipeline unzip after each fetch so decompression overlaps later fetches.
-  return concatUint8Array(
-    await Promise.all(arr.map(async c => unzip(await fetchChunk(c, opts)))),
-  )
+  const parts = await Promise.all(arr.map(c => fetchChunk(c, opts)))
+  const joined = concatUint8Array(parts)
+  const last = scanBgzfBlocks(joined, 0, Number.POSITIVE_INFINITY).at(-1)
+  return last && last.inputOffset + last.compressedSize === joined.length
+    ? unzip(joined)
+    : concatUint8Array(await Promise.all(parts.map(part => unzip(part))))
 }
 
 export default class HtsgetFile<
