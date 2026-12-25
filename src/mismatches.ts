@@ -128,6 +128,10 @@ export interface MismatchOptions {
 // reference) exists to settle, so the walk treats them identically.
 const CIGAR_M_EQ_MASK = (1 << CIGAR_MATCH) | (1 << CIGAR_EQUAL)
 
+// The nibble of a SEQ base stored as `=`, "identical to the reference base"
+// (SAMv1 §1.4), which is how `samtools calmd -e` stores every match.
+const SEQ_SAME = 0
+
 // A clip has no bases to report — its length travels in `clipLength`, which is
 // what every consumer reads.
 const NO_BASES = ''
@@ -164,7 +168,7 @@ function compareRefBase(
   const seqNibble =
     (numericSeq[seqIdx >> 1]! >> ((1 - (seqIdx & 1)) << 2)) & 0xf
   const refNibble = referenceNibble(ref, refIdx)
-  if (seqNibble !== refNibble) {
+  if (seqNibble !== refNibble && seqNibble !== SEQ_SAME) {
     reportRefMismatch(
       callback,
       refPos,
@@ -457,7 +461,7 @@ export function forEachMismatchNumeric(
           if (seqPair !== refPair) {
             const seqHi = (seqPair >> 4) & 0xf
             const refHi = (refPair >> 4) & 0xf
-            if (seqHi !== refHi) {
+            if (seqHi !== refHi && seqHi !== SEQ_SAME) {
               reportRefMismatch(
                 callback,
                 outBase + roffset + j,
@@ -468,7 +472,7 @@ export function forEachMismatchNumeric(
             }
             const seqLo = seqPair & 0xf
             const refLo = refPair & 0xf
-            if (seqLo !== refLo) {
+            if (seqLo !== refLo && seqLo !== SEQ_SAME) {
               reportRefMismatch(
                 callback,
                 outBase + roffset + j + 1,

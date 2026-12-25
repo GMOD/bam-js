@@ -170,6 +170,18 @@ describe('substitutions from a reference, for a read with no MD', () => {
     ])
   })
 
+  test('a base stored as = matches whatever the reference has', () => {
+    // the one-base clip makes the walk compare the first and last aligned bases
+    // alone and the four between them in pairs
+    const subs = walk({ cigar: '1S6M', seq: 'A==G=T=', ref: 'ACTTAG' })
+      .filter(m => m.code === MISMATCH_SUBST)
+      .map(m => [m.refPos, m.bases])
+    expect(subs).toEqual([
+      [2, 'G'],
+      [4, 'T'],
+    ])
+  })
+
   test('every base can mismatch', () => {
     expect(
       mismatchesOf({ cigar: '4M', seq: 'ACGT', ref: 'TGCA' }),
