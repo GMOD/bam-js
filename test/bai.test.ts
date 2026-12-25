@@ -1055,6 +1055,26 @@ test('a fractional query end reaches the bin holding its last base', async () =>
   expect(await bai.blocksForRange(0, 16_000, 16_384)).toHaveLength(0)
 })
 
+// Ten bins of 6MB, one per 16kb window, too far apart to merge
+test('an end past 2^31 estimates the bytes of the whole reference', async () => {
+  const windows = Array.from({ length: 10 }, (_, i) => i)
+  const at = (i: number): [number, number] => [1000 + i * 6_000_000, 0]
+  const bytes = buildBai(
+    Object.fromEntries(windows.map(i => [4681 + i, [[at(i), at(i + 1)]]])),
+    windows.map(at),
+  )
+  const filehandle = new LocalFile('unused')
+  filehandle.readFile = (async () => bytes) as typeof filehandle.readFile
+  const bai = new BAI({ filehandle })
+  const estimate = (end: number) =>
+    bai.estimatedBytesForRegions([{ refId: 0, start: 0, end }])
+  const whole = await estimate(10 * 16_384)
+  expect(whole).toBeGreaterThan(60_000_000)
+  for (const end of [2 ** 32, Number.MAX_SAFE_INTEGER, Infinity]) {
+    expect(await estimate(end)).toBe(whole)
+  }
+})
+
 // @gmod/bcf reads and caches the chunks the index returns, so a cell's rounding
 // up to its neighbours would only cost it bytes.
 test('the index answers in its own chunks unless asked for cells', async () => {

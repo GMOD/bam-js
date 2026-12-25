@@ -324,7 +324,8 @@ export default class BAI extends IndexFile<BaiParsed> {
   // end of the reference, where there is no next window to bound anything with.
   protected getHighestChunk(refIndex: BaiRefIndex, max: number) {
     const { linearBlockPositions } = refIndex
-    const i = (max >> BAI_LINEAR_SHIFT) + 1
+    // not `>>`, which wraps an end past 2^31 round to an early window
+    const i = Math.floor(max / BAI_LINEAR_INTERVAL) + 1
     return i < linearBlockPositions.length ? linearBlockPositions[i] : undefined
   }
 }
