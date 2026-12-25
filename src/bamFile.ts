@@ -11,6 +11,7 @@ import {
   MAX_CONCURRENT_CHUNK_READS,
   appendInRange,
   bytesToFinishRecord,
+  closePositions,
   coalesceCells,
   concatUint8Array,
   contentHash53,
@@ -1014,10 +1015,10 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     // Segments rather than one buffer: a pooled chunk comes back as one per
     // worker call, and joining them is a serial copy of the whole chunk, 30-40%
     // of a four-worker call on BAM (@gmod/bgzf-filehandle docs/worker-pool.md)
-    const { segments, cpositions, dpositions } = await unzipChunkSegments(
-      buf,
+    const { segments, cpositions, dpositions } = closePositions(
+      await unzipChunkSegments(buf, chunk, pool),
       chunk,
-      pool,
+      buf,
     )
     let length = 0
     for (const segment of segments) {

@@ -4,6 +4,7 @@ import Chunk from './chunk.ts'
 import { VirtualOffset, compareOffsets } from './virtualOffset.ts'
 
 import type { Offset, OffsetCoords } from './virtualOffset.ts'
+import type { ChunkSegments } from '@gmod/bgzf-filehandle'
 import type { GenericFilehandle } from 'generic-filehandle2'
 
 /** 'BAM\1' read as a little-endian int32 */
@@ -98,6 +99,36 @@ export { throwIfAborted } from '@gmod/shared-read-cache'
 // `_fetchChunkFeatures` checks its early stop once, after this first batch
 // (ADR 0010) — which is what `chunksLikelyRead` below is built on.
 export const MAX_CONCURRENT_CHUNK_READS = 6
+
+/**
+ * unzipChunkSegments ends `cpositions` and `dpositions` with the end of the
+ * block at the chunk's maxv. In a file without the empty BGZF block that marks
+ * EOF, the last maxv is the file's size, where no block starts, so add the end
+ * of the last block read, taken from the BSIZE field of its header.
+ */
+export function closePositions(
+  read: ChunkSegments,
+  chunk: Chunk,
+  compressed: Uint8Array,
+): ChunkSegments {
+  const { segments, cpositions, dpositions } = read
+  const last = cpositions.at(-1)
+  if (last === undefined || last >= chunk.maxv.blockPosition) {
+    return read
+  }
+  const header = last - chunk.minv.blockPosition
+  const blockSize =
+    (compressed[header + 16]! | (compressed[header + 17]! << 8)) + 1
+  let length = 0
+  for (const segment of segments) {
+    length += segment.length
+  }
+  return {
+    segments,
+    cpositions: Float64Array.from([...cpositions, last + blockSize]),
+    dpositions: Float64Array.from([...dpositions, dpositions[0]! + length]),
+  }
+}
 
 /** Runs at most `max` of the tasks it is given at once, the rest in order. */
 export type Limiter = <R>(task: () => Promise<R>) => Promise<R>
