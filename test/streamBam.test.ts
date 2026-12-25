@@ -321,6 +321,37 @@ describe('readAhead', () => {
   })
 })
 
+test('a read that fails before its turn is reported by the stream alone', async () => {
+  class FailingFile extends BlobFile {
+    private reads = 0
+    override async read(length: number, position: number) {
+      if (this.reads++ === 2) {
+        throw new Error('connection reset')
+      }
+      return super.read(length, position)
+    }
+  }
+  const unhandled: unknown[] = []
+  const listener = (reason: unknown) => {
+    unhandled.push(reason)
+  }
+  process.on('unhandledRejection', listener)
+  let records = 0
+  await expect(async () => {
+    for await (const batch of streamBamRecords({
+      bamFilehandle: new FailingFile(new Blob([readFileSync(nanopore)])),
+      windowSize: 1,
+    })) {
+      records += batch.length
+      // longer than node takes to call a rejection unhandled
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }).rejects.toThrow('connection reset')
+  process.off('unhandledRejection', listener)
+  expect(records).toBeGreaterThan(0)
+  expect(unhandled).toEqual([])
+})
+
 describe('truncation', () => {
   test('a partial BGZF block at the end is an error', async () => {
     const whole = readFileSync(namesorted)

@@ -206,17 +206,13 @@ export async function* streamBamRecords<T extends BamRecordLike = BAMFeature>({
   let allowed = 1
   const topUp = () => {
     while (!exhausted && queue.length < allowed) {
-      queue.push(bam.read(readLen, nextReadPosition, { signal }))
+      const read = bam.read(readLen, nextReadPosition, { signal })
+      // A queued read can fail before the loop awaits it, or be dropped without
+      // ever being awaited, and node ends the process over a rejection that
+      // nothing handles. The loop still sees the failure when it gets here.
+      read.catch(() => undefined)
+      queue.push(read)
       nextReadPosition += readLen
-    }
-  }
-  // Reads nobody will consume — queued past EOF, or still out when the caller
-  // broke out of the loop or a window threw. Each needs its rejection taken,
-  // or a failing read that arrives after we have stopped looking surfaces as
-  // an unhandled rejection.
-  const abandon = () => {
-    for (const p of queue.splice(0)) {
-      p.catch(() => undefined)
     }
   }
 
@@ -273,7 +269,7 @@ export async function* streamBamRecords<T extends BamRecordLike = BAMFeature>({
       // decompressing empty buffers.
       if (read.length < readLen) {
         exhausted = true
-        abandon()
+        queue.length = 0
       } else {
         allowed = depth
       }
@@ -346,7 +342,8 @@ export async function* streamBamRecords<T extends BamRecordLike = BAMFeature>({
       }
     }
   } finally {
-    abandon()
+    // a caller that stops early may keep the iterator, and the windows with it
+    queue.length = 0
   }
 
   if (!sawHeader) {
