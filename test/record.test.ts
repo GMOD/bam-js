@@ -333,6 +333,7 @@ const M = 0
 const D = 2
 const N = 3
 const S = 4
+const H = 5
 
 // Multiplied rather than shifted: `len << 4` wraps for len >= 2^27, which is
 // the range these tests are about.
@@ -449,6 +450,13 @@ test('a long-CIGAR placeholder with no CG tag keeps its stored ops', () => {
   expect(rec.CIGAR).toBe('10S20N')
   expect(rec.num_cigar_ops).toBe(2)
   expect(rec.length_on_ref).toBe(20)
+})
+
+test('a read clipped to 10S5H is not a long-CIGAR placeholder', () => {
+  const rec = makeAlignment({ cigar: [op(10, S), op(5, H)], seqLength: 10 })
+  expect(rec.CIGAR).toBe('10S5H')
+  expect(rec.length_on_ref).toBe(0)
+  expect(rec.end).toBe(1001)
 })
 
 test('qual is null for a QUAL of *, which BAM stores as 0xff bytes', () => {

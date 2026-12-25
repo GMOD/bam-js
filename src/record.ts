@@ -772,12 +772,13 @@ export default class BamRecord {
     const numCigarOps = flag_nc & 0xffff
     const p = this.b0 + this.read_name_length
 
+    // The placeholder's N is the whole span. A read clipped to `100S5H` opens
+    // the same way, and its second op covers no reference.
     if (this._isCGTagPattern(p, numCigarOps)) {
       const cigop2 = this._dataView.getInt32(p + 4, true)
-      if ((cigop2 & 0xf) !== CIGAR_REF_SKIP) {
-        console.warn('CG tag with no N tag')
+      if ((cigop2 & 0xf) === CIGAR_REF_SKIP) {
+        return cigop2 >>> 4
       }
-      return cigop2 >>> 4
     }
 
     const absOffset = this._byteArray.byteOffset + p
