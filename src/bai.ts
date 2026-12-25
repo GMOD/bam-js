@@ -275,7 +275,8 @@ export default class BAI extends IndexFile<BaiParsed> {
       return []
     }
     const depths: IndexCovEntry[] = new Array((e - s) / v)
-    const totalSize = linearBlockPositions[nintv - 1]!
+    // 0 when every read shares the file's first block with the header
+    const totalSize = linearBlockPositions[nintv - 1]! || 1
     // Scale the block-delta into a read count as we go, rather than building the
     // entries and then rebuilding every one of them to apply the scale. Keep the
     // multiply-then-divide order: hoisting lineCount/totalSize into a factor

@@ -1075,6 +1075,29 @@ test('an end past 2^31 estimates the bytes of the whole reference', async () => 
   }
 })
 
+// samtools starts the records in a block of their own, but not every writer does
+test('indexCov scores 0 when every read is in the first block', async () => {
+  const bytes = buildBai(
+    {
+      4681: [
+        [
+          [0, 500],
+          [0, 900],
+        ],
+      ],
+    },
+    [
+      [0, 500],
+      [0, 700],
+    ],
+  )
+  const filehandle = new LocalFile('unused')
+  filehandle.readFile = (async () => bytes) as typeof filehandle.readFile
+  expect(await new BAI({ filehandle }).indexCov(0)).toEqual([
+    { start: 0, end: 16_384, score: 0 },
+  ])
+})
+
 // @gmod/bcf reads and caches the chunks the index returns, so a cell's rounding
 // up to its neighbours would only cost it bytes.
 test('the index answers in its own chunks unless asked for cells', async () => {
