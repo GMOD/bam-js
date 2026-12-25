@@ -235,6 +235,51 @@ test('read as pairs returns each mate once', async () => {
   expect(features).toHaveLength(146)
 })
 
+// In 1000-1600 of supplementary_pairs.bam, `own` is a read1 with its own
+// supplementary alignment and `mates` is a read2 with its mate's, each with its
+// mate past 50000, and `both` is a whole pair
+test('read as pairs finds the mate of a read with a supplementary alignment', async () => {
+  const b = new BamFile({ bamPath: 'test/data/supplementary_pairs.bam' })
+  const inRange = await b.getRecordsForRange('chr1', 1000, 1600)
+  const paired = await b.getRecordsForRange('chr1', 1000, 1600, {
+    viewAsPairs: true,
+  })
+  expect(paired.slice(0, inRange.length)).toEqual(inRange)
+  expect(
+    paired.slice(inRange.length).map(r => [r.name, r.flags, r.start]),
+  ).toEqual([
+    ['own', 145, 50_000],
+    ['mates', 97, 60_000],
+  ])
+})
+
+// `multi` maps to three places in supplementary_pairs.bam: a primary pair at
+// 70000 and 70100, and pairs of secondaries, each the other's mate, at 2000 and
+// 2100 and at 3000 and 3100
+test('read as pairs takes a secondary alignment as the mate of a secondary', async () => {
+  const b = new BamFile({ bamPath: 'test/data/supplementary_pairs.bam' })
+  const starts = async (start: number, end: number) => {
+    const records = await b.getRecordsForRange('chr1', start, end, {
+      viewAsPairs: true,
+    })
+    return records.map(r => r.start)
+  }
+  expect(await starts(2000, 2200)).toEqual([2000, 2100])
+  // one end of each secondary pair, which are not each other's mate
+  expect(await starts(2050, 3050)).toEqual([2100, 3000, 2000, 3100])
+})
+
+test('read as pairs does not take reads that share a name as mates', async () => {
+  const b = new BamFile({ bamPath: 'test/data/supplementary_pairs.bam' })
+  const records = await b.getRecordsForRange('chr1', 0, 200_000)
+  const read1s = records.filter(r => r.isRead1() && !r.isSecondary())
+  vi.spyOn(BamRecord.prototype, 'name', 'get').mockReturnValue('*')
+  const mates = await b.fetchPairs(0, read1s, {})
+  vi.restoreAllMocks()
+  // 2100 and 3100 are mates of secondaries, which are not among read1s
+  expect(mates.map(r => r.start)).toEqual([1300, 1500, 50_000, 70_100])
+})
+
 // Both mates of one pair must produce the same string, otherwise the two halves
 // of a normal pair render as different orientations. This is the reference
 // implementation the orientation table has to agree with for mates a read
