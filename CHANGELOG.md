@@ -1,3 +1,33 @@
+## [10.3.4](https://github.com/GMOD/bam-js/compare/v10.3.3...v10.3.4) (2026-12-26)
+
+### Bug Fixes
+
+- Visit only the bins an index has ([2acdf39](https://github.com/GMOD/bam-js/commit/2acdf39f1f9a1e855677eb11755549bf58396713))
+- A fully clipped read is not taken for a long-CIGAR placeholder ([a21e9ed](https://github.com/GMOD/bam-js/commit/a21e9edc260fccd3312e9f6030fc372fa4fb59ca))
+- Records of a file with no BGZF EOF block have a fileOffset ([f1099ff](https://github.com/GMOD/bam-js/commit/f1099ff23f00631c231fd93c4a0b5f678bd8f3cd))
+- A failed read-ahead no longer crashes a node process streaming a BAM ([8115513](https://github.com/GMOD/bam-js/commit/8115513d894b1820991bacfc4f487cc48a8e11d5))
+- A query with a fractional end keeps the reads under its last base ([014bd2b](https://github.com/GMOD/bam-js/commit/014bd2b2d5edd5d8491e2edefaa3fd9c9628dd9f))
+- EstimatedBytesForRegions counts the whole reference for an end past 2^31 ([61ca66e](https://github.com/GMOD/bam-js/commit/61ca66edf1f0c4d382a0b4ceae57b7ad90a76b9a))
+- IndexCov scores 0 rather than NaN when all reads are in the first block ([b3de450](https://github.com/GMOD/bam-js/commit/b3de450a0a4a9e21302e56d8501e4e9e8619b96f))
+- A SEQ base stored as = is not a mismatch ([a666139](https://github.com/GMOD/bam-js/commit/a666139e6176ae398774cb977fe113dbd89e5839))
+- ViewAsPairs fetches the mate of a read with a supplementary alignment ([41a24d6](https://github.com/GMOD/bam-js/commit/41a24d694d7e4ae42450e9685f31cc68761033e6))
+- HtsgetFile reads tickets that split a BGZF block between urls ([b50af3b](https://github.com/GMOD/bam-js/commit/b50af3b229fa5f583670e8d3550cecb27d4dee5e))
+- HtsgetFile asks for whole, unsigned coordinates ([71606a2](https://github.com/GMOD/bam-js/commit/71606a20caa6936a9be7aaa36be7430e163332f6))
+- A double-precision tag no longer hides the tags after it ([e2ae19f](https://github.com/GMOD/bam-js/commit/e2ae19f61dd59fc5bb642c7eeefd5eb6e03afa7a))
+
+### Documentation
+
+- Put the pseudo-bin comment back above parsePseudoBin ([5b7149c](https://github.com/GMOD/bam-js/commit/5b7149cbdd1bfe0b8c221da03ac0b7af658128d2))
+
+### Reverts
+
+- HtsgetFile sends the coordinates it is given ([297fcd0](https://github.com/GMOD/bam-js/commit/297fcd0daa8571941823bd7a7bc8cfc4e0697b62))
+- EstimatedBytesForRegions shifts the end as before ([bdd0b91](https://github.com/GMOD/bam-js/commit/bdd0b910640e7e4f0a6b4657cf1ea98dab67a323))
+
+### Tests
+
+- The zero-length placement test finds a record to check ([4446a67](https://github.com/GMOD/bam-js/commit/4446a6754fa32c71bf7b59c8184c4f5f37650606))
+
 ## [10.3.3](https://github.com/GMOD/bam-js/compare/v10.3.2...v10.3.3) (2026-12-24)
 
 ### Bug Fixes
