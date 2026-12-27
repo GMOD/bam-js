@@ -146,13 +146,8 @@ The worst was 58%, on 2kb windows of UHR: 64KB a view.
 - **One waiting cell keeps its whole span's read going.** If a wide query aborts
   while a narrow one waits on one of its cells, the read finishes, but only that
   cell is cached.
-- **`viewAsPairs` returns different extra records.** `fetchPairs` returns any
-  record in the bytes it reads whose name is unpaired, including mates beyond
-  `maxInsertSize`, and cells cover different bytes. Requested mates are
-  unaffected.
 - Partitioning makes parsing a reference's index about three times slower, once
-  per reference the index holds (`memoizeByRefId`). `fetchPairs` looks mates up
-  by reference so that `pairAcrossChr` does not repeat it per mate.
+  per reference the index holds (`memoizeByRefId`).
 - **The cache holds less for the same views**, since no byte is held twice:
   60.7MB against 192.8MB after a twelve-step pan at 200x.
 - A cell cannot be smaller than the pieces its bin chunks cut it into, so at

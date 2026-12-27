@@ -1,10 +1,10 @@
 // Source for docs/img/dataflow.svg, which docs/dataflow.md embeds.
 // Regenerate with: dot -Tsvg docs/img/dataflow.dot -o docs/img/dataflow.svg
 //
-// Deliberately the MAIN PATH only — htsget, viewAsPairs mate lookups and the
-// early stop are described in dataflow.md instead. A diagram that shows every
-// branch stops being the thing you look at first. fetchReferenceSequence is in
-// because it is the one place a second data source enters the pipeline.
+// Deliberately the MAIN PATH only — htsget and the early stop are described in
+// dataflow.md instead. A diagram that shows every branch stops being the thing
+// you look at first. fetchReferenceSequence is in because it is the one place a
+// second data source enters the pipeline.
 //
 // SYNC: ~/src/gmod/tabix-js/docs/img/dataflow.dot — same palette, legend and
 // spine. ~/src/gmod/cram-js/docs/img/dataflow.dot shares them too, and draws

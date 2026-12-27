@@ -17,17 +17,14 @@ fields you read.
 each step.
 
 The diagram shows the main path plus the reference fetch below. It leaves out
-htsget, which has no index and joins the path at `readBamFeatures`; the
-`viewAsPairs` pass, which runs after the records are assembled and goes back
-through the same chunk cache; and the early stop once a chunk starts past the
-query.
+htsget, which has no index and joins the path at `readBamFeatures`, and the
+early stop once a chunk starts past the query.
 
 ## Where the reference fetch sits
 
 The green node at the bottom is the one place a second data source enters. A
 caller supplies `fetchReferenceSequence`, and bam-js calls it at most once per
-query, after `viewAsPairs`, so the same rule covers a mate pulled from another
-chunk. Without the option, or when every read has `MD`, bam-js fetches no
+query. Without the option, or when every read has `MD`, bam-js fetches no
 reference. [api.md](api.md#reference-sequence) has the contract and
 [optimizations.md](optimizations.md#mismatches) why a bound reference must cover
 the whole read.

@@ -70,22 +70,22 @@ index, `onProgress` reports that download first, then any chunk reads.
 
 ### `getRecordsForRange` options
 
-| Option          | Default  | Description                                                                         |
-| --------------- | -------- | ----------------------------------------------------------------------------------- |
-| `signal`        |          | an `AbortSignal` that cancels the query                                             |
-| `onProgress`    |          | `(bytesDownloaded, totalBytes) => void`, called per chunk                           |
-| `viewAsPairs`   | `false`  | also fetch the mate of each read whose mate lies outside the range                  |
-| `pairAcrossChr` | `false`  | with `viewAsPairs`, also fetch mates on other references                            |
-| `maxInsertSize` | `200000` | with `viewAsPairs`, skip mates farther away than this; ignored with `pairAcrossChr` |
+| Option       | Default | Description                                               |
+| ------------ | ------- | --------------------------------------------------------- |
+| `signal`     |         | an `AbortSignal` that cancels the query                   |
+| `onProgress` |         | `(bytesDownloaded, totalBytes) => void`, called per chunk |
 
 A read is returned when it shares at least one base with the range, as in
 `samtools view`. An unmapped read placed at its mate's position covers the one
 base it sits at.
 
-Records arrive in index chunk order, which is not coordinate order, and
-`viewAsPairs` mates come last, so sort them if you need position order.
-Overlapping queries share records, so treat them as read-only
+Records arrive in index chunk order, which is not coordinate order, so sort them
+if you need position order. Overlapping queries share records, so treat them as
+read-only
 ([ADR 0006](../agent-docs/architecture-decision-records/0006-cached-records-are-shared-and-must-not-be-mutated.md)).
+
+To fetch a read's mate, query `next_pos` to `next_pos + 1` on
+`indexToChr[next_refid].refName`.
 
 ### Reference sequence
 
@@ -137,8 +137,7 @@ const bam = new HtsgetFile({
   `maxCacheBytes` and `cacheIdleTimeoutMs` as in `BamFile`.
 - With no index, only `getRecordsForRange`, `getHeader` and `getHeaderText` do
   work.
-- The server decides what a range returns, so the mate-pairing options are
-  ignored.
+- The server decides what a range returns.
 
 `fetch` applies to the ticket request only. Data blocks use the global `fetch`
 and may be on another host, so put a block's credentials in the `headers` the

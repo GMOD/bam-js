@@ -11,7 +11,6 @@ const undocumented: Record<string, Record<string, string>> = {
     htsget: 'HtsgetFile sets it to skip the index',
     chunkFeatureCache: 'internal state; caching.md describes the cache',
     getHeaderPre: 'getHeader and the queries read the header through it',
-    fetchPairs: 'getRecordsForRange uses it for viewAsPairs',
     readBamFeatures: 'getRecordsForRange and HtsgetFile parse chunks with it',
   },
   HtsgetFile: {

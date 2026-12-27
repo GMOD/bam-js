@@ -2,7 +2,6 @@ import { unzip, unzipChunkSegments } from '@gmod/bgzf-filehandle'
 import { SharedReadCache } from '@gmod/shared-read-cache'
 
 import BAI from './bai.ts'
-import Constants from './constants.ts'
 import CSI from './csi.ts'
 import NullFilehandle from './nullFilehandle.ts'
 import BAMFeature from './record.ts'
@@ -22,8 +21,6 @@ import {
   resolveFilehandle,
   throwIfAborted,
 } from './util.ts'
-
-import { compareOffsets } from './virtualOffset.ts'
 
 import type Chunk from './chunk.ts'
 import type { PackedReference } from './reference.ts'
@@ -100,23 +97,6 @@ const blockLen = 1 << 16
 // than a guess, so a header that genuinely runs past this still gets its one
 // exact read. See getHeaderPre.
 const maxHeaderReadLen = 32 * 1024 * 1024
-
-const ENDS = Constants.BAM_FREAD1 | Constants.BAM_FREAD2
-const NOT_PRIMARY = Constants.BAM_FSECONDARY | Constants.BAM_FSUPPLEMENTARY
-
-// Which end of a pair an alignment is and where it starts, as one number
-function endAt(end: number, start: number) {
-  return start * 256 + end
-}
-
-function addToSet(sets: Map<string, Set<number>>, name: string, value: number) {
-  const set = sets.get(name)
-  if (set) {
-    set.add(value)
-  } else {
-    sets.set(name, new Set([value]))
-  }
-}
 
 interface ChunkEntry<T> {
   // decompressed size of the chunk these features are views into
@@ -644,8 +624,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
    * range: a read overhanging the range is only bound to a region covering all
    * of it, because the records are shared between queries and a binding that
    * varied by query would make one query's reads answer out of another's region
-   * (ADR 0006, ADR 0020). Reads on another reference — `viewAsPairs` mates with
-   * `pairAcrossChr` — are left out for the same reason, and unbound.
+   * (ADR 0006, ADR 0020).
    *
    * Nothing clamps that union, since only the callback knows what its sequence
    * source can afford; a callback that returns a shorter region than it was
@@ -707,9 +686,6 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
   // neighbouring cells share a BGZF block. Cells already held split a chunk into
   // several runs, so `limit`, one per query, is what bounds the requests in
   // flight (ADR 0008); the callers' pools only bound chunks.
-  // Every path that wants a chunk's features goes through here — mate lookups
-  // included, since a viewAsPairs query revisits the same mate chunks each time
-  // the view moves.
   //
   // This hands the SAME record objects to every query that hits the key, which
   // is what makes callers' per-query writes onto a record leak across queries
@@ -761,7 +737,7 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
     max: number,
     opts: BamOpts = {},
   ) {
-    const { viewAsPairs, onProgress } = opts
+    const { onProgress } = opts
     const result: T[] = []
     const limit = limitConcurrency(MAX_CONCURRENT_CHUNK_READS)
 
@@ -882,150 +858,10 @@ export default class BamFile<T extends BamRecordLike = BAMFeature> {
       }
     }
 
-    if (viewAsPairs) {
-      const pairs = await this.fetchPairs(chrId, result, opts)
-      for (let i = 0, l = pairs.length; i < l; i++) {
-        result.push(pairs[i]!)
-      }
-    }
-
-    // After the pairs, so a mate fetched from another chunk is resolved on the
-    // same terms as the reads it was fetched for. A no-op without
-    // `fetchReferenceSequence`, which is the default.
+    // A no-op without `fetchReferenceSequence`, which is the default.
     await this._applyReferenceSequence(result, chrId, chr, opts)
 
     return result
-  }
-
-  async fetchPairs(chrId: number, records: T[], opts: BamOpts) {
-    const { pairAcrossChr, maxInsertSize = 200000 } = opts
-    // Map, not a plain object: read names come from the file, and on a plain
-    // object a read named "constructor" would read back Object.prototype's and
-    // make the count NaN.
-    const readNameCounts = new Map<string, number>()
-    // which of read1 and read2 a name's primary alignments held are
-    const primaryEnds = new Map<string, number>()
-    // the secondary alignments held, by name
-    const secondaries = new Map<string, Set<number>>()
-    const readIds = new Set<number>()
-    const names = new Array<string>(records.length)
-
-    for (let i = 0, l = records.length; i < l; i++) {
-      const r = records[i]!
-      const name = r.name
-      names[i] = name
-      readNameCounts.set(name, (readNameCounts.get(name) ?? 0) + 1)
-      const end = r.flags & ENDS
-      const kind = r.flags & NOT_PRIMARY
-      if (kind === 0) {
-        primaryEnds.set(name, (primaryEnds.get(name) ?? 0) | end)
-      } else if (kind === Constants.BAM_FSECONDARY) {
-        addToSet(secondaries, name, endAt(end, r.start))
-      }
-      readIds.add(r.fileOffset)
-    }
-
-    // A name can have several records and still lack a mate: a supplementary
-    // alignment beside its own primary one, or beside the mate's. The mate is the
-    // other end's primary alignment or, for a secondary alignment of a pair that
-    // maps to several places, the secondary one at the mate position. A read that
-    // does not say which end it is has a mate if another record has its name.
-    const isMateMissing = (name: string, mateEnd: number, f: T) =>
-      (mateEnd === Constants.BAM_FREAD1 || mateEnd === Constants.BAM_FREAD2) &&
-      !((primaryEnds.get(name) ?? 0) & mateEnd) &&
-      !(
-        f.flags & Constants.BAM_FSECONDARY &&
-        f.next_refid === chrId &&
-        secondaries.get(name)?.has(endAt(mateEnd, f.next_pos))
-      )
-    // The mates to accept for a name with several records. Any record will do for
-    // a name with one, but reads that all share a name would bring in each other.
-    const wanted = new Map<string, Set<number>>()
-    const unpaired: T[] = []
-    for (let i = 0, l = records.length; i < l; i++) {
-      const f = records[i]!
-      const name = names[i]!
-      const alone = readNameCounts.get(name) === 1
-      const mateEnd = ENDS - (f.flags & ENDS)
-      if (
-        this.index &&
-        (alone || isMateMissing(name, mateEnd, f)) &&
-        (pairAcrossChr ||
-          (f.next_refid === chrId &&
-            Math.abs(f.start - f.next_pos) < maxInsertSize))
-      ) {
-        unpaired.push(f)
-        if (!alone) {
-          addToSet(wanted, name, endAt(mateEnd, f.next_pos))
-        }
-      }
-    }
-    // By reference: the index keeps the last few it parsed, and mates in file
-    // order would evict and re-parse them over and over.
-    unpaired.sort((a, b) => a.next_refid - b.next_refid)
-    const indexOpts = { ...opts, cells: true }
-    const matePromises = unpaired.map(f =>
-      this.index!.blocksForRange(
-        f.next_refid,
-        f.next_pos,
-        f.next_pos + 1,
-        indexOpts,
-      ),
-    )
-
-    // Two mates' lookups resolve to different spans over the same cells, so
-    // the union is taken over cells, by key. That is what keeps a mate from
-    // coming back once per span.
-    const mateCells = new Map<string, Chunk>()
-    for (const chunk of (await Promise.all(matePromises)).flat()) {
-      for (const cell of chunk.cells ?? [chunk]) {
-        mateCells.set(chunkCacheKey(cell), cell)
-      }
-    }
-    const mateChunks = coalesceCells(
-      [...mateCells.values()].sort((a, b) => compareOffsets(a.minv, b.minv)),
-    )
-
-    // Bounded for the reason ADR 0008 bounds the main query path: a viewAsPairs
-    // query over a busy region resolves to many distinct mate chunks, and an
-    // unbounded fan-out inflates every one of them at once. Same inline pool
-    // shape as _fetchChunkFeatures — ADR 0009 measured extracting a shared
-    // mapConcurrent helper at ~11% on the hot path, so it stays inline.
-    const limit = limitConcurrency(MAX_CONCURRENT_CHUNK_READS)
-    const mateFeatLists = new Array<T[]>(mateChunks.length)
-    let next = 0
-    const readNext = async () => {
-      while (next < mateChunks.length) {
-        const ci = next++
-        const cells = await this._cachedChunkFeatures(
-          mateChunks[ci]!,
-          opts,
-          limit,
-        )
-        const features = cells.flat()
-        const mateRecs: T[] = []
-        for (let i = 0, l = features.length; i < l; i++) {
-          const feature = features[i]!
-          // fileOffset first: it is a number already on the record, where
-          // `name` decodes a string per record. A mate chunk usually overlaps
-          // the query region, so this skips the decode for every record the
-          // caller is already holding.
-          if (!readIds.has(feature.fileOffset)) {
-            const name = feature.name
-            if (
-              readNameCounts.get(name) === 1 ||
-              wanted.get(name)?.has(endAt(feature.flags & ENDS, feature.start))
-            ) {
-              mateRecs.push(feature)
-            }
-          }
-        }
-        mateFeatLists[ci] = mateRecs
-      }
-    }
-    const workers = Math.min(MAX_CONCURRENT_CHUNK_READS, mateChunks.length)
-    await Promise.all(Array.from({ length: workers }, () => readNext()))
-    return mateFeatLists.flat()
   }
 
   /** Read and parse a span of cells, one entry per cell. */

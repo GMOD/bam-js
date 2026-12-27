@@ -61,9 +61,6 @@ export function resolveFilehandle(
 }
 
 export interface BamOpts {
-  viewAsPairs?: boolean
-  pairAcrossChr?: boolean
-  maxInsertSize?: number
   signal?: AbortSignal
   /**
    * Called as the BGZF blocks covering the query are fetched, with cumulative
