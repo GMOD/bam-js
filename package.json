@@ -49,7 +49,7 @@
     "genomics"
   ],
   "dependencies": {
-    "@gmod/bgzf-filehandle": "^6.8.4",
+    "@gmod/bgzf-filehandle": "^6.8.7",
     "@gmod/shared-read-cache": "^2.1.0",
     "@jbrowse/quick-lru": "^8.0.0",
     "generic-filehandle2": "^2.5.1"
