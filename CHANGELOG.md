@@ -1,3 +1,17 @@
+## [11.0.0](https://github.com/GMOD/bam-js/compare/v10.3.4...v11.0.0) (2026-12-28)
+
+### Chores
+
+- Require @gmod/bgzf-filehandle 6.8.7, which ends positions with the last block ([b8bf5aa](https://github.com/GMOD/bam-js/commit/b8bf5aad730d0a91768e782bc847b4de25ecd9a0))
+
+### Features
+
+- **BREAKING** Remove viewAsPairs, pairAcrossChr, maxInsertSize and fetchPairs ([262175f](https://github.com/GMOD/bam-js/commit/262175f50b92cd52638bf9c9f85efb7017b1b26d))
+
+### Refactoring
+
+- Drop closePositions, which @gmod/bgzf-filehandle now does ([7e7d9e0](https://github.com/GMOD/bam-js/commit/7e7d9e083ca86fd930874e1a0ceefe0493aa6903))
+
 ## [10.3.4](https://github.com/GMOD/bam-js/compare/v10.3.3...v10.3.4) (2026-12-26)
 
 ### Bug Fixes
