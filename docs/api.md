@@ -30,7 +30,7 @@ const bam = new BamFile({
 | `baiUrl`, `baiPath`, `baiFilehandle` | the BAM's `.bai` sibling | a BAI index; the default is inferred from `bamUrl` or `bamPath`, and a `csi*` option overrides it  |
 | `csiUrl`, `csiPath`, `csiFilehandle` |                          | a CSI index, required for references longer than 2^29                                              |
 | `fetchReferenceSequence`             |                          | reference bases for reads with no `MD` tag; see [Reference sequence](#reference-sequence)          |
-| `bgzfWorkerPool`                     |                          | a worker pool, or the promise of one, to decompress on; see the [README](../README.md#worker-pool) |
+| `bgzfWorkerPool`                     |                          | a worker pool, or the promise of one, to decompress on; see the [README](../README.md#performance) |
 | `maxCacheBytes`                      | 1 GB                     | decompressed bytes of chunks to keep; see [caching.md](caching.md)                                 |
 | `cacheIdleTimeoutMs`                 | 3 minutes                | drop a chunk nothing has read for this long                                                        |
 | `cacheBudget`                        |                          | a `SharedBudget` that bounds several files together                                                |
